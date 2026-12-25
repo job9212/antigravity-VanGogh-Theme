@@ -1,0 +1,14 @@
+{
+  "artworkTitle": "The Starry Night",
+  "artist": "Vincent van Gogh",
+  "year": 1889,
+  "institution": "The Museum of Modern Art (MoMA), New York",
+  "accessionNumber": "472.1941",
+  "sourceUrl": "https://www.moma.org/collection/works/79802",
+  "licenseBasis": "Public domain in the United States (PD-US-expired); Wikimedia Commons / Google Art Project source",
+  "redistributionVerified": true,
+  "derivedSha256": "c7a0c6afafbf57d83c5ee0cb6dbfed6825b1a9c4a3cbd61644a901ee806f4ff7",
+  "digitalSourceUrl": "https://commons.wikimedia.org/wiki/File:Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg",
+  "digitalSourceNotes": "MoMA records the painting and accession; Wikimedia Commons identifies the Google Art Project digital source. derivedSha256 covers the processed bundled asset, not that source file.",
+  "processingNotes": "The primary official-home.webp asset was cropped, midnight graded, luminance-limited, alpha-feathered, and WebP-encoded. Canvas tiles use coordinated crops and transparent fades; bottom corners are original celestial-arc SVG ornament."
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "wheatfield-cypresses",
+  "name": "Wheat Field · Cypresses",
+  "appearance": "light",
+  "palette": "palette.json",
+  "artwork": "artwork.json",
+  "provenance": "provenance.json",
+  "titleBar": {
+    "skyHex": "#DFDCD5",
+    "denseHex": "#F4F1EA",
+    "symbolColor": "#28251F",
+    "denseSymbolColor": "#24221F"
+  },
+  "officialPlugin": {
+    "presetId": "wheatfield-cypresses",
+    "label": "Wheat Field · Cypresses"
+  }
+}

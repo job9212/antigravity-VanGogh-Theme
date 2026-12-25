@@ -1,0 +1,25 @@
+{
+  "official": {
+    "home": {
+      "asset": "official-home.webp",
+      "rendering": "auto",
+      "opacity": 1
+    },
+    "chat": {
+      "asset": "official-chat.svg",
+      "rendering": "auto",
+      "opacity": 0.96
+    }
+  },
+  "canvas": {
+    "home": { "asset": "home.webp", "width": 1120, "height": 630 },
+    "topLeft": { "asset": "top-left.webp", "width": 640, "height": 320 },
+    "topRight": { "asset": "top-right.webp", "width": 540, "height": 380 },
+    "topRightWide": { "asset": "top-right-wide.webp", "width": 720, "height": 380 },
+    "bottomLeft": { "asset": "bottom-left.svg", "width": 580, "height": 250 },
+    "bottomRight": { "asset": "bottom-right.svg", "width": 360, "height": 230 },
+    "bottomRightWide": { "asset": "bottom-right-wide.svg", "width": 640, "height": 250 }
+  },
+  "denseFadePx": 68,
+  "transitionMs": 220
+}

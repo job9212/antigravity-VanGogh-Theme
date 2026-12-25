@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "almond-blossom",
+  "name": "Almond Blossom · Ripples",
+  "appearance": "light",
+  "palette": "palette.json",
+  "artwork": "artwork.json",
+  "provenance": "provenance.json",
+  "titleBar": {
+    "skyHex": "#D4D1C7",
+    "denseHex": "#F4F1EA",
+    "symbolColor": "#2A2521",
+    "denseSymbolColor": "#24221F"
+  },
+  "officialPlugin": {
+    "presetId": "almond-blossom",
+    "label": "Almond Blossom · Ripples"
+  }
+}

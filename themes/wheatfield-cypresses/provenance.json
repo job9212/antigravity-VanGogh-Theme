@@ -1,0 +1,14 @@
+{
+  "artworkTitle": "Wheat Field with Cypresses",
+  "artist": "Vincent van Gogh",
+  "year": 1889,
+  "institution": "The Metropolitan Museum of Art, New York",
+  "accessionNumber": "1993.132",
+  "sourceUrl": "https://www.metmuseum.org/art/collection/search/436535",
+  "licenseBasis": "The Met Open Access: CC0 1.0 Universal Public Domain Dedication",
+  "redistributionVerified": true,
+  "derivedSha256": "5c8ef9a9870d3e1411caa6657fd86d9728e80e36f3913fd8f52dad017a8f7352",
+  "digitalSourceUrl": "https://www.metmuseum.org/art/collection/search/436535",
+  "digitalSourceNotes": "The Met Open Access CC0 record identifies the digital source for the public-domain painting; derivedSha256 covers the processed bundled asset, not the museum source file.",
+  "processingNotes": "The primary official-home.webp asset was cropped, cream-and-oat pastel graded, alpha-feathered, and WebP-encoded. Canvas tiles use coordinated crops and transparent fades; bottom corners are original wheat-wave SVG ornament."
+}

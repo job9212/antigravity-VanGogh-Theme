@@ -1,0 +1,14 @@
+{
+  "artworkTitle": "Almond Blossom",
+  "artist": "Vincent van Gogh",
+  "year": 1890,
+  "institution": "Van Gogh Museum, Amsterdam",
+  "accessionNumber": "s0176V1962",
+  "sourceUrl": "https://www.vangoghmuseum.nl/en/collection/s0176V1962",
+  "licenseBasis": "Public domain (1890 artwork), Van Gogh Museum Amsterdam collection",
+  "redistributionVerified": true,
+  "derivedSha256": "93004890aab968f2de56fe69b761caeb4b6dae2621798c02c6e1a2e1b714b73a",
+  "digitalSourceUrl": "https://www.vangoghmuseum.nl/en/collection/s0176V1962",
+  "digitalSourceNotes": "The museum collection record identifies the digital source for the public-domain painting; derivedSha256 covers the processed bundled asset, not the museum source file.",
+  "processingNotes": "The primary official-home.webp asset was cropped, warm-pastel graded, alpha-feathered, and WebP-encoded. Canvas tiles use coordinated crops and transparent fades; bottom corners are original Seigaiha-inspired SVG ornament."
+}

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="250" viewBox="0 0 640 250">
+  <defs>
+    <radialGradient id="m_wf_br_640" cx="86%" cy="100%" rx="84%" ry="92%" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#D6C79F" stop-opacity="0.22"/>
+      <stop offset="42%" stop-color="#E5DCC2" stop-opacity="0.11"/>
+      <stop offset="76%" stop-color="#EFEAD8" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#F4F1EA" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Fixed-scale swirling Provençal wind-wave engraving pattern (48x18) -->
+    <pattern id="p_wf_br_640" width="48" height="18" patternUnits="userSpaceOnUse">
+      <g fill="none" stroke="#8E7B56" stroke-linecap="round">
+        <path d="M 0,9 C 12,2 24,2 36,9 C 42,12.5 45,12.5 48,9" stroke-width="0.92" stroke-opacity="0.34"/>
+        <path d="M 0,14.5 C 12,7.5 24,7.5 36,14.5 C 42,18 45,18 48,14.5" stroke-width="0.78" stroke-opacity="0.22"/>
+        <path d="M -24,18 C -12,11 0,11 12,18" stroke-width="0.68" stroke-opacity="0.15"/>
+        <path d="M 24,18 C 36,11 48,11 60,18" stroke-width="0.68" stroke-opacity="0.15"/>
+      </g>
+    </pattern>
+    <radialGradient id="k_wf_br_640" cx="88%" cy="100%" rx="84%" ry="90%" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="46%" stop-color="#FFFFFF" stop-opacity="0.78"/>
+      <stop offset="76%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="94%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tg_wf_br_640" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="1"/>
+      <stop offset="16%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="mk_wf_br_640">
+      <rect width="640" height="250" fill="url(#k_wf_br_640)"/>
+      <rect width="640" height="250" fill="url(#tg_wf_br_640)"/>
+    </mask>
+  </defs>
+  <rect width="640" height="250" fill="url(#m_wf_br_640)"/>
+  <rect width="640" height="250" fill="url(#p_wf_br_640)" mask="url(#mk_wf_br_640)"/>
+    <g fill="none" stroke="#8C7752" stroke-linecap="round">
+      <path d="M 566,250 C 558,202 534,162 498,134" stroke-width="1.0" stroke-opacity="0.34"/>
+      <path d="M 482,250 C 472,214 446,186 412,166" stroke-width="0.95" stroke-opacity="0.30"/>
+      <path d="M 386,250 C 374,224 348,204 316,192" stroke-width="0.9" stroke-opacity="0.26"/>
+      <path d="M 284,250 C 272,232 250,220 222,214" stroke-width="0.85" stroke-opacity="0.22"/>
+    </g>
+    <g fill="#C6A468" fill-opacity="0.36" stroke="#8C7752" stroke-opacity="0.32" stroke-width="0.65">
+      <ellipse cx="518" cy="151" rx="5.2" ry="2.1" transform="rotate(38 518 151)"/>
+      <ellipse cx="509" cy="143" rx="5.0" ry="2.0" transform="rotate(35 509 143)"/>
+      <ellipse cx="500" cy="136" rx="4.6" ry="1.9" transform="rotate(32 500 136)"/>
+      <ellipse cx="432" cy="179" rx="4.8" ry="1.9" transform="rotate(30 432 179)"/>
+      <ellipse cx="422" cy="172" rx="4.6" ry="1.8" transform="rotate(27 422 172)"/>
+      <ellipse cx="334" cy="199" rx="4.4" ry="1.7" transform="rotate(22 334 199)"/>
+      <ellipse cx="324" cy="195" rx="4.1" ry="1.6" transform="rotate(18 324 195)"/>
+    </g>
+</svg>

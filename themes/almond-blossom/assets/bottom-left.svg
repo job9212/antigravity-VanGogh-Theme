@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="250" viewBox="0 0 580 250">
+  <defs>
+    <radialGradient id="wmL" cx="14%" cy="100%" rx="84%" ry="92%" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#D8BFA8" stop-opacity="0.20"/>
+      <stop offset="40%" stop-color="#E6D7C5" stop-opacity="0.10"/>
+      <stop offset="74%" stop-color="#EFE8DC" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#F4F1EA" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="sgL" width="38" height="19" patternUnits="userSpaceOnUse">
+      <g fill="none" stroke="#8E7462" stroke-width="0.92">
+        <circle cx="0" cy="19" r="17.2" stroke-opacity="0.36"/>
+        <circle cx="0" cy="19" r="12.1" stroke-opacity="0.25"/>
+        <circle cx="0" cy="19" r="7.0" stroke-opacity="0.16"/>
+        <circle cx="38" cy="19" r="17.2" stroke-opacity="0.36"/>
+        <circle cx="38" cy="19" r="12.1" stroke-opacity="0.25"/>
+        <circle cx="38" cy="19" r="7.0" stroke-opacity="0.16"/>
+        <circle cx="19" cy="9.5" r="17.2" stroke-opacity="0.36"/>
+        <circle cx="19" cy="9.5" r="12.1" stroke-opacity="0.25"/>
+        <circle cx="19" cy="9.5" r="7.0" stroke-opacity="0.16"/>
+      </g>
+    </pattern>
+    <radialGradient id="mkL" cx="12%" cy="100%" rx="84%" ry="92%" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.80"/>
+      <stop offset="76%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="94%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="topGuardL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="1"/>
+      <stop offset="16%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="mL">
+      <rect width="580" height="250" fill="url(#mkL)"/>
+      <rect width="580" height="250" fill="url(#topGuardL)"/>
+    </mask>
+  </defs>
+  <rect width="580" height="250" fill="url(#wmL)"/>
+  <rect width="580" height="250" fill="url(#sgL)" mask="url(#mL)"/>
+    <g fill="#FDFBF6" stroke="#9B7E68" stroke-opacity="0.34" stroke-width="0.78">
+      <path d="M 118,162 C 125,158 130,168 122,174 C 117,177 112,172 113,166 C 114,164 116,163 118,162 Z"/>
+      <path d="M 278,196 C 285,191 293,195 289,202 C 286,207 278,205 276,199 C 276,197 277,196 278,196 Z"/>
+      <path d="M 392,218 C 398,214 405,218 401,225 C 398,229 391,227 390,222 C 390,220 391,219 392,218 Z"/>
+      <path d="M 62,118 C 68,115 73,122 68,128 C 64,130 59,127 60,121 C 60,119 61,118 62,118 Z"/>
+      <path d="M 206,144 C 211,141 216,147 212,152 C 209,155 204,152 204,147 C 204,145 205,144 206,144 Z"/>
+    </g>
+    <g fill="#C97A57" fill-opacity="0.46">
+      <circle cx="121" cy="168" r="1.15"/>
+      <circle cx="283" cy="199" r="1.1"/>
+      <circle cx="396" cy="222" r="1.0"/>
+      <circle cx="209" cy="148" r="0.95"/>
+    </g>
+</svg>

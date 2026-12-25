@@ -1,0 +1,19 @@
+{
+  "name": "antigravity-vangogh-theme",
+  "version": "0.1.0",
+  "description": "Deterministic, data-only Van Gogh themes for Antigravity.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.4.0"
+  },
+  "bin": {
+    "ag-vangogh-theme": "./src/cli/index.mjs"
+  },
+  "scripts": {
+    "build": "node src/cli/index.mjs build",
+    "verify": "node src/cli/index.mjs verify",
+    "doctor": "node src/cli/index.mjs doctor",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

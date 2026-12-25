@@ -1,0 +1,10 @@
+Antigravity Van Gogh Theme
+Copyright (c) 2026 job9212
+
+Architectural inspiration for loopback Chrome DevTools Protocol injection and
+two-tier theme separation came from chuanban-antigravity-theme-patch:
+Copyright (c) 2026 忒修斯的船板 (Anarcadia), MIT License.
+
+This project is an independent implementation. Museum artwork provenance and
+redistribution status are tracked per theme in themes/<id>/provenance.json and
+summarized in ARTWORK_SOURCES.md.

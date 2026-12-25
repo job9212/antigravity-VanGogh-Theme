@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { buildAll, loadRuntimeSources, verifyBuild } from '../shared/compiler.mjs';
+import { loadRuntimeConfig } from '../shared/config.mjs';
+import { EXIT_CODES, ThemeError } from '../shared/errors.mjs';
+import {
+  resolveAntigravityPluginDir,
+  resolveAntigravityUserDataDirs,
+  resolveRuntimeStateDir,
+  sanitizeForLog,
+} from '../shared/paths.mjs';
+import { formatDoctorReport, runDoctor } from './doctor.mjs';
+import { installTheme } from './install.mjs';
+import { buildLauncherPlan, checkSafeRelaunch, resolveAntigravityExecutable } from './launcher.mjs';
+import { uninstallTheme } from './uninstall.mjs';
+import { createDaemon } from '../daemon/daemon.mjs';
+import {
+  createCdpClient,
+  injectOnce,
+  listWorkbenchTargets,
+  readDevToolsActivePort,
+  teardownTarget,
+} from '../daemon/lifecycle.mjs';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const distDir = path.join(rootDir, 'dist');
+
+function usage() {
+  return [
+    'Usage: ag-vangogh-theme <command> [options]',
+    '',
+    'Commands:',
+    '  build                                     Build deterministic official plugin and runtime bundle into dist/',
+    '  verify                                    Verify dist/ manifest hashes, size limits, and privacy rules',
+    '  install [--dry-run] [--with-runtime]      Transactionally install official plugin (runtime opt-in)',
+    '  uninstall [--dry-run] [--force]           Roll back owned files using install-manifest.json',
+    '  status [--json]                           Read-only status summary',
+    '  doctor [--json]                           Read-only environment, font, conflict, and CDP diagnostics',
+    '  inject [--once] [--teardown]              Attach via loopback CDP for one-shot inject or teardown',
+    '  daemon                                    Run loopback CDP hot-reload daemon (requires enabled runtime)',
+    '  relaunch [--allow-self-relaunch] [--executable <path>]  Validate guard and print launcher plan',
+  ].join('\n');
+}
+
+function parseFlags(argv) {
+  const flags = {
+    dryRun: false,
+    withRuntime: false,
+    force: false,
+    json: false,
+    once: false,
+    teardown: false,
+    allowSelfRelaunch: false,
+    pluginDir: undefined,
+    stateDir: undefined,
+    executable: undefined,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--dry-run') flags.dryRun = true;
+    else if (token === '--with-runtime') flags.withRuntime = true;
+    else if (token === '--force') flags.force = true;
+    else if (token === '--json') flags.json = true;
+    else if (token === '--once') flags.once = true;
+    else if (token === '--teardown') flags.teardown = true;
+    else if (token === '--allow-self-relaunch') flags.allowSelfRelaunch = true;
+    else if (token === '--plugin-dir') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--plugin-dir requires a path value');
+      flags.pluginDir = next;
+    } else if (token === '--state-dir') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--state-dir requires a path value');
+      flags.stateDir = next;
+    } else if (token === '--executable') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--executable requires a path value');
+      flags.executable = next;
+    } else {
+      throw new ThemeError('INVALID_ARGS', `Unknown option: ${token}\n${usage()}`);
+    }
+  }
+  return flags;
+}
+
+function defaultPluginParentDir(flags) {
+  if (flags.pluginDir) return path.resolve(flags.pluginDir);
+  return path.dirname(resolveAntigravityPluginDir());
+}
+
+function defaultStateDir(flags) {
+  if (flags.stateDir) return path.resolve(flags.stateDir);
+  return resolveRuntimeStateDir();
+}
+
+function redactJson(value, privatePaths = [], seen = new Set()) {
+  if (typeof value === 'string') {
+    let result = sanitizeForLog(value).replace(/wss?:\/\/[^\s<>"']+/giu, '<cdp>');
+    for (const privatePath of privatePaths.filter(Boolean).sort((a, b) => b.length - a.length)) {
+      result = result.replaceAll(privatePath, '<path>');
+    }
+    return result;
+  }
+  if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((entry) => redactJson(entry, privatePaths, seen));
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [
+    redactJson(key, privatePaths),
+    redactJson(entry, privatePaths, seen),
+  ]));
+}
+
+function writeJson(value, privatePaths = []) {
+  process.stdout.write(`${JSON.stringify(redactJson(value, privatePaths), null, 2)}\n`);
+}
+
+async function runInject(flags) {
+  const stateDir = defaultStateDir(flags);
+  const config = loadRuntimeConfig(path.join(stateDir, 'config.json'));
+  if (!flags.teardown && !config.enabled) {
+    throw new ThemeError('VALIDATION_FAILED', 'Runtime is disabled in config. Run "install --with-runtime" first.');
+  }
+  const bundlePath = path.join(distDir, 'bundle.js');
+  if (!flags.teardown && !fs.existsSync(bundlePath)) {
+    throw new ThemeError('VALIDATION_FAILED', 'dist/bundle.js is missing. Run "build" first.');
+  }
+  const userDataDirs = resolveAntigravityUserDataDirs();
+  const { port } = await readDevToolsActivePort({ userDataDirs });
+  const targets = await listWorkbenchTargets({ port });
+  if (targets.length === 0) {
+    throw new ThemeError('UNSUPPORTED_ENV', 'No Antigravity workbench target found on loopback CDP.');
+  }
+  const bundleSource = flags.teardown ? '' : fs.readFileSync(bundlePath, 'utf8');
+  const results = [];
+  for (const target of targets) {
+    const client = createCdpClient({ wsUrl: target.webSocketDebuggerUrl, expectedPort: port, targetId: target.id });
+    try {
+      await client.connect();
+      if (flags.teardown) {
+        const res = await teardownTarget(client);
+        results.push({ id: target.id, action: 'teardown', result: res });
+      } else {
+        const res = await injectOnce(client, {
+          bundleSource,
+          config,
+        });
+        results.push({ id: target.id, action: 'inject', result: res });
+      }
+    } finally {
+      await client.close();
+    }
+  }
+  if (flags.json) {
+    writeJson({ ok: true, targets: results }, [rootDir, stateDir]);
+  } else {
+    process.stdout.write(`${flags.teardown ? 'Teardown' : 'Injection'} completed across ${results.length} target(s).\n`);
+  }
+}
+
+async function run(command, rawFlags) {
+  const flags = parseFlags(rawFlags);
+
+  if (command === 'build') {
+    const result = buildAll({
+      rootDir,
+      themesDir: path.join(rootDir, 'themes'),
+      distDir,
+      runtimeFiles: loadRuntimeSources(path.join(rootDir, 'src', 'runtime')),
+    });
+    process.stdout.write(`Built ${result.fileCount} deterministic files in dist/.\n`);
+    return;
+  }
+
+  if (command === 'verify') {
+    verifyBuild(distDir);
+    process.stdout.write('Verified dist/ hashes, size limits, and privacy checks.\n');
+    return;
+  }
+
+  if (command === 'install') {
+    if (flags.dryRun && !fs.existsSync(path.join(distDir, 'manifest.json'))) {
+      throw new ThemeError('VALIDATION_FAILED', 'dist/ is not built yet. Run "build" first before "install --dry-run".');
+    }
+    if (!fs.existsSync(path.join(distDir, 'manifest.json'))) {
+      buildAll({
+        rootDir,
+        themesDir: path.join(rootDir, 'themes'),
+        distDir,
+        runtimeFiles: loadRuntimeSources(path.join(rootDir, 'src', 'runtime')),
+      });
+    }
+    const result = await installTheme({
+      distDir,
+      pluginDir: defaultPluginParentDir(flags),
+      stateDir: defaultStateDir(flags),
+      withRuntime: flags.withRuntime,
+      dryRun: flags.dryRun,
+    });
+    if (flags.json) {
+      writeJson(result, [rootDir, defaultPluginParentDir(flags), defaultStateDir(flags)]);
+    } else if (flags.dryRun) {
+      process.stdout.write(`Dry-run: ${result.actions.length} planned action(s) (no files modified).\n`);
+    } else {
+      process.stdout.write(
+        `Installed official theme plugin (${result.actions.length} action(s), runtime=${result.runtimeEnabled ? 'enabled' : 'disabled'}).\n`,
+      );
+    }
+    return;
+  }
+
+  if (command === 'uninstall') {
+    const result = await uninstallTheme({
+      pluginDir: defaultPluginParentDir(flags),
+      stateDir: defaultStateDir(flags),
+      dryRun: flags.dryRun,
+      force: flags.force,
+    });
+    if (flags.json) {
+      writeJson(result, [rootDir, defaultPluginParentDir(flags), defaultStateDir(flags)]);
+    } else if (result.alreadyUninstalled) {
+      process.stdout.write('Already uninstalled (no install manifest found).\n');
+    } else if (flags.dryRun) {
+      process.stdout.write(
+        `Dry-run: would remove ${result.toRemove.length} owned file(s) and preserve ${result.toPreserve.length} modified file(s).\n`,
+      );
+    } else {
+      process.stdout.write(
+        `Uninstalled: removed ${result.removed.length} owned file(s), preserved ${result.preserved.length} modified file(s).\n`,
+      );
+    }
+    return;
+  }
+
+  if (command === 'doctor' || command === 'status') {
+    const report = await runDoctor({
+      distDir,
+      pluginDir: defaultPluginParentDir(flags),
+      stateDir: defaultStateDir(flags),
+    });
+    if (flags.json) {
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    } else {
+      process.stdout.write(formatDoctorReport(report));
+    }
+    if (command === 'doctor' && !report.node.supported) {
+      throw new ThemeError('UNSUPPORTED_ENV', 'Node.js 22.4.0 or newer is required');
+    }
+    return;
+  }
+
+  if (command === 'inject') {
+    await runInject(flags);
+    return;
+  }
+
+  if (command === 'daemon') {
+    const stateDir = defaultStateDir(flags);
+    const daemon = createDaemon({
+      stateDir,
+      bundlePath: path.join(distDir, 'bundle.js'),
+      configPath: path.join(stateDir, 'config.json'),
+      userDataDirs: resolveAntigravityUserDataDirs(),
+      onFatal: (error) => {
+        process.exitCode = error instanceof ThemeError ? error.exitCode : EXIT_CODES.UNEXPECTED;
+      },
+    });
+    await daemon.start();
+    const shutdown = async () => {
+      await daemon.stop();
+      process.exit(0);
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    return;
+  }
+
+  if (command === 'relaunch') {
+    checkSafeRelaunch({ allowSelfRelaunch: flags.allowSelfRelaunch });
+    const plan = buildLauncherPlan({
+      executablePath: flags.executable ? path.resolve(flags.executable) : resolveAntigravityExecutable(),
+      userDataDir: resolveAntigravityUserDataDirs()[0],
+    });
+    if (flags.json) {
+      writeJson(plan, [rootDir]);
+    } else {
+      process.stdout.write(
+        `Relaunch guard passed. Isolated launcher plan (${plan.platform}): ${plan.args.join(' ')}\n`,
+      );
+    }
+    return;
+  }
+
+  if (command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(`${usage()}\n`);
+    return;
+  }
+
+  throw new ThemeError('INVALID_ARGS', usage());
+}
+
+try {
+  const args = process.argv.slice(2);
+  if (args.length === 0) throw new ThemeError('INVALID_ARGS', usage());
+  await run(args[0], args.slice(1));
+} catch (error) {
+  const exitCode = error instanceof ThemeError ? error.exitCode : EXIT_CODES.UNEXPECTED;
+  process.stderr.write(`${sanitizeForLog(error.message).replace(/wss?:\/\/[^\s<>"']+/giu, '<cdp>')}\n`);
+  process.exitCode = exitCode;
+}

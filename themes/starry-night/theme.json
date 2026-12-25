@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "starry-night",
+  "name": "The Starry Night",
+  "appearance": "dark",
+  "palette": "palette.json",
+  "artwork": "artwork.json",
+  "provenance": "provenance.json",
+  "titleBar": {
+    "skyHex": "#11161A",
+    "denseHex": "#101417",
+    "symbolColor": "#E4E9EE",
+    "denseSymbolColor": "#E4E9EE"
+  },
+  "officialPlugin": {
+    "presetId": "starry-night",
+    "label": "The Starry Night"
+  }
+}

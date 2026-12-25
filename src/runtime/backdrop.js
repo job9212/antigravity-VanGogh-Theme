@@ -1,0 +1,46 @@
+(function (context) {
+  const SLOTS = ['home', 'topLeft', 'topRight', 'topRightWide', 'bottomLeft', 'bottomRight', 'bottomRightWide'];
+  const artCache = new Map();
+  const instances = new WeakMap();
+
+  function safeSource(value) {
+    return typeof value === 'string' && /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/iu.test(value) ? value : '';
+  }
+
+  function artCss(theme) {
+    if (!theme) return '';
+    const id = theme.theme?.id || theme.id;
+    if (id && artCache.has(id)) return artCache.get(id);
+    const canvas = theme.artwork?.canvas;
+    const css = SLOTS.map((slot) => {
+      const source = safeSource(canvas?.[slot]?.src);
+      return source ? `#ag-vg-backdrop > .ag-vg-layer[data-slot="${slot}"] { background-image: url(${JSON.stringify(source)}); }` : '';
+    }).filter(Boolean).join('\n');
+    if (id) artCache.set(id, css);
+    return css;
+  }
+
+  function mount(rt) {
+    const backdrop = rt.createNode('div', rt.document.body);
+    backdrop.id = 'ag-vg-backdrop';
+    for (const slot of SLOTS) {
+      const layer = rt.createNode('div', backdrop);
+      layer.className = 'ag-vg-layer';
+      layer.setAttribute('data-slot', slot);
+    }
+    const style = rt.createStyle('ag-vg-style-art');
+    instances.set(rt, { style });
+    rt.addCleanup(() => instances.delete(rt));
+    update(rt);
+  }
+
+  function update(rt) {
+    const style = instances.get(rt)?.style;
+    if (!style) return;
+    const theme = rt.themes[rt.state.activeTheme];
+    const next = rt.config.features.fullCanvas ? artCss(theme) : '';
+    if (style.textContent !== next) style.textContent = next;
+  }
+
+  return { mount, update, artCss };
+})
