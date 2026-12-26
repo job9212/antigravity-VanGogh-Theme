@@ -77,7 +77,7 @@ export function compileOfficialPlugin(validatedThemes, pluginMeta = {}) {
   const metadata = {
     name: 'antigravity-vangogh-theme',
     displayName: 'Van Gogh · Masterpieces',
-    version: pluginMeta.version || '0.1.0',
+    version: pluginMeta.version || '0.2.0',
     description: pluginMeta.description || 'Van Gogh masterpieces as full-viewport Antigravity themes.',
     logo: 'assets/logo.svg',
   };

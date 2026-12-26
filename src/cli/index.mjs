@@ -13,9 +13,18 @@ import {
   sanitizeForLog,
 } from '../shared/paths.mjs';
 import { formatDoctorReport, runDoctor } from './doctor.mjs';
+import { installFontsFromPath } from './fonts.mjs';
 import { installTheme } from './install.mjs';
-import { buildLauncherPlan, checkSafeRelaunch, resolveAntigravityExecutable } from './launcher.mjs';
+import {
+  buildLauncherPlan,
+  checkSafeRelaunch,
+  createStandaloneShortcut,
+  resolveAntigravityExecutable,
+  startBackgroundDaemon,
+  stopBackgroundDaemon,
+} from './launcher.mjs';
 import { uninstallTheme } from './uninstall.mjs';
+import { assertNoExternalConflict } from '../daemon/conflict.mjs';
 import { createDaemon } from '../daemon/daemon.mjs';
 import {
   createCdpClient,
@@ -40,7 +49,11 @@ function usage() {
     '  status [--json]                           Read-only status summary',
     '  doctor [--json]                           Read-only environment, font, conflict, and CDP diagnostics',
     '  inject [--once] [--teardown]              Attach via loopback CDP for one-shot inject or teardown',
-    '  daemon                                    Run loopback CDP hot-reload daemon (requires enabled runtime)',
+    '  daemon                                    Run loopback CDP hot-reload daemon in foreground',
+    '  start-daemon                              Start detached background daemon (requires enabled runtime)',
+    '  stop-daemon                               Stop the background daemon cleanly',
+    '  create-shortcut [--dry-run] [--executable <path>]  Create isolated Van Gogh desktop shortcut (--remote-debugging-port=0)',
+    '  install-fonts --from <dir-or-zip> [--dry-run]      Install and register local .ttf/.otf/.zip fonts for this user',
     '  relaunch [--allow-self-relaunch] [--executable <path>]  Validate guard and print launcher plan',
   ].join('\n');
 }
@@ -57,6 +70,8 @@ function parseFlags(argv) {
     pluginDir: undefined,
     stateDir: undefined,
     executable: undefined,
+    from: undefined,
+    outDir: undefined,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -79,6 +94,14 @@ function parseFlags(argv) {
       const next = argv[++i];
       if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--executable requires a path value');
       flags.executable = next;
+    } else if (token === '--from') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--from requires a directory or .zip path');
+      flags.from = next;
+    } else if (token === '--out-dir') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new ThemeError('INVALID_ARGS', '--out-dir requires a directory path');
+      flags.outDir = next;
     } else {
       throw new ThemeError('INVALID_ARGS', `Unknown option: ${token}\n${usage()}`);
     }
@@ -264,6 +287,7 @@ async function run(command, rawFlags) {
       bundlePath: path.join(distDir, 'bundle.js'),
       configPath: path.join(stateDir, 'config.json'),
       userDataDirs: resolveAntigravityUserDataDirs(),
+      maxRetries: Infinity,
       onFatal: (error) => {
         process.exitCode = error instanceof ThemeError ? error.exitCode : EXIT_CODES.UNEXPECTED;
       },
@@ -275,6 +299,53 @@ async function run(command, rawFlags) {
     };
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
+    return;
+  }
+
+  if (command === 'start-daemon') {
+    const stateDir = defaultStateDir(flags);
+    const config = loadRuntimeConfig(path.join(stateDir, 'config.json'));
+    if (!config.enabled) {
+      throw new ThemeError('VALIDATION_FAILED', 'Runtime is disabled in config. Run "install --with-runtime" first.');
+    }
+    assertNoExternalConflict();
+    const res = startBackgroundDaemon({
+      daemonScriptPath: path.join(rootDir, 'src', 'daemon', 'daemon.mjs'),
+      stateDir,
+    });
+    if (flags.json) writeJson(res, [rootDir, stateDir]);
+    else if (res.alreadyRunning) process.stdout.write(`Background daemon is already running (pid ${res.pid}).\n`);
+    else process.stdout.write(`Started background daemon (pid ${res.pid}).\n`);
+    return;
+  }
+
+  if (command === 'stop-daemon') {
+    const stateDir = defaultStateDir(flags);
+    const res = stopBackgroundDaemon({ stateDir });
+    if (flags.json) writeJson(res, [rootDir, stateDir]);
+    else if (res.alreadyStopped) process.stdout.write('Background daemon is not running.\n');
+    else process.stdout.write(`Stopped background daemon (pid ${res.pid}).\n`);
+    return;
+  }
+
+  if (command === 'create-shortcut') {
+    const res = createStandaloneShortcut({
+      executablePath: flags.executable ? path.resolve(flags.executable) : resolveAntigravityExecutable(),
+      userDataDir: resolveAntigravityUserDataDirs()[0],
+      outputDir: flags.outDir,
+      dryRun: flags.dryRun,
+    });
+    if (flags.json) writeJson(res, [rootDir]);
+    else if (res.dryRun) process.stdout.write(`Dry-run: would create standalone shortcut "${res.plan.shortcutName}".\n`);
+    else process.stdout.write(`Created standalone shortcut "${res.plan.shortcutName}" (official shortcuts untouched).\n`);
+    return;
+  }
+
+  if (command === 'install-fonts') {
+    const res = installFontsFromPath({ fromPath: flags.from, dryRun: flags.dryRun });
+    if (flags.json) writeJson(res, [rootDir]);
+    else if (res.dryRun) process.stdout.write(`Dry-run: found ${res.plannedCount} font file(s) and ${res.zipCount} archive(s).\n`);
+    else process.stdout.write(`Installed and registered ${res.installedCount} font file(s). Reopen Antigravity to apply.\n`);
     return;
   }
 

@@ -21,8 +21,13 @@
   }
 
   function mount(rt) {
-    const backdrop = rt.createNode('div', rt.document.body);
+    const backdrop = rt.createNode('div', null);
     backdrop.id = 'ag-vg-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+    if (rt.document.body) {
+      if (typeof rt.document.body.prepend === 'function') rt.document.body.prepend(backdrop);
+      else rt.document.body.appendChild(backdrop);
+    }
     for (const slot of SLOTS) {
       const layer = rt.createNode('div', backdrop);
       layer.className = 'ag-vg-layer';

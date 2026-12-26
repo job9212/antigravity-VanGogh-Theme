@@ -210,6 +210,9 @@ test('DevToolsActivePort waits for a half-written file and bounds missing files'
 test('workbench discovery uses the loopback endpoint and strictly filters targets', async (t) => {
   const targets = [
     { id: 'workbench', type: 'page', title: 'Antigravity', url: 'vscode-file://vscode-app/workbench.html', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/page/workbench' },
+    { id: 'agy-chat', type: 'page', title: 'Chat - Antigravity', url: 'http://127.0.0.1:55435/c/0dd456d4-a74c-4cf4-96a5-06722150293f?project=abc', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/agy-chat' },
+    { id: 'agy-home', type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:55435/home', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/agy-home' },
+    { id: 'data-splash', type: 'page', title: '', url: 'data:text/html,<html></html>' },
     { id: 'title', type: 'page', title: 'My Workbench', url: 'http://127.0.0.1/editor' },
     { id: 'worker', type: 'worker', title: 'Antigravity', url: 'vscode-file://workbench.html' },
     { id: 'devtools', type: 'page', title: 'Antigravity', url: 'devtools://devtools/bundled/inspector.html' },
@@ -236,7 +239,7 @@ test('workbench discovery uses the loopback endpoint and strictly filters target
   assert.equal(request.url, 'http://127.0.0.1:9222/json/list');
   assert.ok(request.options.signal instanceof AbortSignal);
   assert.equal(request.options.redirect, 'error');
-  assert.deepEqual(result.map((target) => target.id), ['workbench']);
+  assert.deepEqual(result.map((target) => target.id), ['workbench', 'agy-chat', 'agy-home']);
 });
 
 test('workbench discovery rejects redirected response URLs', async () => {

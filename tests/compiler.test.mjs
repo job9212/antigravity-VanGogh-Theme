@@ -81,7 +81,7 @@ test('official plugin output matches the Antigravity theme schema', () => {
     assert.deepEqual(metadata, {
       name: 'antigravity-vangogh-theme',
       displayName: 'Van Gogh · Masterpieces',
-      version: '0.1.0',
+      version: '0.2.0',
       description: metadata.description,
       logo: 'assets/logo.svg',
     });

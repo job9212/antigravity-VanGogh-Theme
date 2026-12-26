@@ -401,7 +401,7 @@ test('typography covers prose containers, Monaco lines, and file pills', () => {
   assert.ok(css.includes('.monaco-editor .view-lines'));
   assert.ok(css.includes('.monaco-editor .view-line'));
   assert.ok(css.includes('.inline-pill, .inline-pill[data-uri]'));
-  const proseRule = css.split('\n').find((line) => line.includes(':is(p, li, blockquote) { line-height: 1.62; }'));
+  const proseRule = css.split('\n').find((line) => line.includes(':is(p, li, blockquote) { line-height: 1.62 !important; }'));
   assert.ok(proseRule.includes('[data-markdown-root]'));
   assert.ok(proseRule.includes('[data-testid="user-message-content"]'));
   assert.ok(proseRule.includes('.agy-user-bubble'));

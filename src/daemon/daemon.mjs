@@ -279,6 +279,7 @@ async function runFromCommandLine() {
     bundlePath: path.join(moduleDir, '..', '..', 'dist', 'bundle.js'),
     configPath: path.join(stateDir, 'config.json'),
     userDataDirs: resolveAntigravityUserDataDirs(),
+    maxRetries: Infinity,
     onFatal: (error) => {
       process.exitCode = error?.exitCode || 1;
     },

@@ -53,6 +53,13 @@ const ALLOWED_WORKBENCH_FILENAMES = new Set([
   'antigravity.html',
 ]);
 
+const ALLOWED_LOOPBACK_SPA_ROUTES = [
+  /^\/$/u,
+  /^\/(?:home|new)\/?$/u,
+  /^\/c\/[a-z0-9._-]+\/?$/iu,
+  /^\/(?:settings|plugins|automations|marketplace|workflows|schedules)(?:\/[a-z0-9._-]+)*\/?$/iu,
+];
+
 function isWorkbenchTarget(target) {
   if (!target || target.type !== 'page' || typeof target.url !== 'string') return false;
   let parsed;
@@ -63,15 +70,17 @@ function isWorkbenchTarget(target) {
   if (/(?:^|[/?#&_\s-])(?:plugin|swarm|subframe)(?:$|[/?#&_\s-])/u.test(fullPath)) return false;
   const segments = pathname.split('/').filter(Boolean);
   const filename = segments.length > 0 ? segments[segments.length - 1] : '';
-  if (!ALLOWED_WORKBENCH_FILENAMES.has(filename)) return false;
+  const hasAllowedFilename = ALLOWED_WORKBENCH_FILENAMES.has(filename);
   if (parsed.protocol === 'vscode-file:') {
-    return parsed.hostname === 'vscode-app';
+    return parsed.hostname === 'vscode-app' && hasAllowedFilename;
   }
   if (parsed.protocol === 'file:') {
-    return true;
+    return hasAllowedFilename;
   }
   if (parsed.protocol === 'http:') {
-    return parsed.hostname === LOOPBACK_HOST;
+    if (parsed.hostname !== LOOPBACK_HOST) return false;
+    if (hasAllowedFilename) return true;
+    return ALLOWED_LOOPBACK_SPA_ROUTES.some((pattern) => pattern.test(pathname));
   }
   return false;
 }
