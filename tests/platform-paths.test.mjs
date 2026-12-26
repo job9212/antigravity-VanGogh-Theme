@@ -83,6 +83,16 @@ test('runtime config defaults to automatic theme selection and accepts auto', ()
       activeTheme: 'auto',
     }));
     assert.equal(loadRuntimeConfig(configPath).activeTheme, 'auto');
+    assert.equal(loadRuntimeConfig(configPath).proseFont, 'lxgw-wenkai');
+    // Legacy config without proseFont stays valid and defaults cleanly
+    const legacy = { enabled: true, activeTheme: 'auto', features: { ...DEFAULT_RUNTIME_CONFIG.features } };
+    fs.writeFileSync(configPath, JSON.stringify(legacy));
+    assert.equal(loadRuntimeConfig(configPath).proseFont, 'lxgw-wenkai');
+    // Explicit valid proseFont persists; invalid proseFont is rejected
+    fs.writeFileSync(configPath, JSON.stringify({ ...legacy, proseFont: 'noto-serif' }));
+    assert.equal(loadRuntimeConfig(configPath).proseFont, 'noto-serif');
+    fs.writeFileSync(configPath, JSON.stringify({ ...legacy, proseFont: 'comic-sans' }));
+    assert.throws(() => loadRuntimeConfig(configPath), /proseFont/u);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

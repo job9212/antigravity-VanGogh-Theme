@@ -24,12 +24,12 @@
 | **Almond Blossom · Ripples（浅色）** | **Almond Blossom · 对话四角构图** |
 | :---: | :---: |
 | ![Almond Blossom Home Preview](docs/previews/almond-home.jpg) | ![Almond Blossom Chat Preview](docs/previews/almond-chat.jpg) |
-| 暖宣纸 `#F4F1EA` × 杏色花枝华盖 × 莫兰迪烟岚石青输入框 | 左宽右窄非对称四角构图 × 固定像素暖茶青海波（拖拽侧栏零拉伸） |
+| 暖宣纸 `#F4F1EA` × 杏色花枝华盖 × 深黛石青 `#2C5E6B` 强调色与半透明釉面 | 左宽右窄非对称四角构图 × 固定像素暖茶青海波（拖拽侧栏零拉伸） |
 
 | **Wheat Field · Cypresses（浅色）** | **The Starry Night（深色）** |
 | :---: | :---: |
 | ![Wheat Field Home Preview](docs/previews/wheatfield-home.jpg) | ![The Starry Night Home Preview](docs/previews/starrynight-home.jpg) |
-| 普罗旺斯乳白云涡 × 鼠尾草柏树绿 × 金麦纹样 | 午夜天鹅绒蓝 `#101417` × 琥珀星光 × 同心星轨弧线 |
+| 暖宣纸 `#F4F1EA` × 船板深森绿 `#386B4B` 撞色 × 金麦与柏树 | 午夜天鹅绒蓝 `#101417` × 琥珀星光 `#D4A857` × 同心星轨弧线 |
 
 > 每份画作资产的博物馆馆藏编号、数字来源授权依据与完整 SHA-256 哈希均记录在 [`ARTWORK_SOURCES.md`](ARTWORK_SOURCES.md) 与各主题的 `provenance.json` 中。
 
@@ -38,12 +38,12 @@
 ## Highlights | 核心特性
 
 - **双层安全解耦**：默认安装即为 **100% 合规的官方独立主题插件**（通过 `agy plugin validate` 零告警校验，无需后台进程）；如需跨顶栏/左右侧栏的全视口画布与定制排版，可通过 `--with-runtime` 显式启用可选增强层。
-- **7 层全视口画布引擎**：底层固定画布无缝贯穿顶栏、透明左侧栏、主界面与轻质右侧栏（概览/产物/文件列表）；左侧栏吸顶标题转为自然滚动防重影；打开 Monaco 代码编辑、Diff、终端或内置浏览器等密集右侧栏时自动切回纯净底色，并为画布右缘叠加 `68px` 柔和羽化退让。
+- **7 层全视口画布引擎**：底层固定画布无缝贯穿顶栏、透明左侧栏、主界面与轻质右侧栏（概览/产物/文件列表，含**侧边栏最大化全画布贯通**与还原渐显防重影）；左侧栏吸顶标题转为自然滚动防重影；打开 Monaco 代码编辑、Diff、终端或内置浏览器等密集右侧栏时自动切回纯净底色，并为画布右缘叠加 `68px` 柔和羽化退让。
 - **三层人文排版体系**：
-  1. **UI 界面**：西文直连 `Google Sans Flex` 可变字体（微调字宽/字重），Windows 中文直连 `Sarasa UI SC`（更纱黑体拆分版）；
-  2. **对话正文**：`Anthropic Serif` + `Sarasa Mono Slab SC` 衬线体，行高 `1.62`；
+  1. **UI 界面**：西文直连 `Google Sans Flex` 可变字体（微调字宽/字重），中文直连 `Noto Sans SC` / `Sarasa UI SC`；
+  2. **对话正文**：支持 `霞鹜文楷（LXGW WenKai Screen，默认，持久化于 config.json）`、`思源宋体（Noto Serif SC）`、`思源黑体（Noto Sans SC）` 三套中文预设，衬线/文楷模式下西文自动配对 `Anthropic Serif`，完整 `h1–h4` 标题字号阶梯；
   3. **代码与终端**：Monaco 编辑器、行内代码、文件胶囊与 xterm 终端统一接管为 `Anthropic Mono` + `Sarasa Mono Slab SC`。
-- **单层莫兰迪输入框**：保留单层 `2px` 烟岚石青（`#A3B5BA → #3D6470`）焦点边框与协调发送按钮，告别双层嵌套边框。
+- **单层撞色输入框、半透明釉面与微透浮层**：单层 `2px` 主题色焦点框（杏花深黛石青 `#2C5E6B` / 麦田深森绿 `#386B4B` / 星夜星蓝 `#6F96B8`）、协调发送按钮、主题化 `::selection` 选区高亮、半透明侧栏釉面，以及微透暖宣纸浮层菜单/概览（`88%`）与 Usage Monitor 数据卡（`92%–94%`）。
 - **零依赖、零侵入、可逆卸载**：纯 Node.js ESM（0 npm 依赖），绝不修改 `app.asar`；所有安装基于 staging + SHA-256 所有权清单事务提交，重装保留用户新增与手改文件，卸载绝不误删外部或用户自定义文件；内置 `chuanban-antigravity-theme-patch` fail-closed 冲突保护。
 
 ---
@@ -104,7 +104,10 @@ node src/cli/index.mjs install
 
 4. **（新电脑必看）安装并注册三层字体**：
    - 运行 `node src/cli/index.mjs doctor` 查看 `Fonts:` 是否有缺失；
-   - 将你合法获取的 `AnthropicSerif-*.ttf`、`AnthropicMono-*.ttf` 与开源更纱黑体拆分版（[Sarasa Gothic Releases](https://github.com/be5invis/Sarasa-Gothic/releases) 中的 `SarasaUiSC` / `SarasaMonoSlabSC` `.ttf` 或 `.zip`）放入同一目录，执行一键安装与系统注册（Windows 自动写 UTF-16 注册表并刷新字体缓存，无需手动解压 `.zip`）：
+   - 将以下五组字体 `.ttf` 或 `.zip` 放入同一目录，执行一键安装与系统注册（Windows 自动写 UTF-16 注册表并刷新字体缓存，无需手动解压 `.zip`）：
+     - 西文人文衬线与等宽：你合法获取的 `AnthropicSerif-*.ttf`、`AnthropicMono-*.ttf`；
+     - 默认中文人文楷体：开源 **霞鹜文楷屏幕阅读版**（[LXGW WenKai Screen Releases](https://github.com/lxgw/LxgwWenKai-Screen/releases) 中的 `LXGWWenKaiScreen.ttf` / `LXGWWenKai-Regular.ttf` / `LXGWWenKai-Medium.ttf`）；
+     - 开源更纱黑体拆分版（[Sarasa Gothic Releases](https://github.com/be5invis/Sarasa-Gothic/releases) 中的 `SarasaUiSC` / `SarasaMonoSlabSC`）。
 
    ```sh
    node src/cli/index.mjs install-fonts --from "<你的字体目录或.zip路径>"
@@ -156,11 +159,11 @@ node src/cli/index.mjs install
 
 | 层级 | 首选字体栈 | 回退字体 |
 | :--- | :--- | :--- |
-| **UI 界面** | `Google Sans Flex`, `Google Sans`, `Sarasa UI SC` | `PingFang SC`, `Microsoft YaHei UI`, `system-ui` |
-| **对话正文** | `Anthropic Serif`, `Sarasa Mono Slab SC`（行高 `1.62`） | `Georgia`, `Cambria`, `Times New Roman`, `serif` |
+| **UI 界面** | `Google Sans Flex`, `Google Sans`, `Noto Sans SC`, `Sarasa UI SC` | `PingFang SC`, `Microsoft YaHei UI`, `system-ui` |
+| **对话正文** | `Anthropic Serif`, `LXGW WenKai Screen`（可切 `Noto Serif SC` / `Noto Sans SC`） | `Georgia`, `Cambria`, `Times New Roman`, `serif` |
 | **代码 / Monaco / 终端** | `Anthropic Mono`, `Sarasa Mono Slab SC` | `Cascadia Mono`, `Consolas`, `monospace` |
 
-运行 `node src/cli/index.mjs doctor` 即可只读检查本机上述四组首选字体的安装情况。
+运行 `node src/cli/index.mjs doctor` 即可只读检查本机上述五组首选字体的安装情况。
 
 ---
 
@@ -175,7 +178,7 @@ antigravity-VanGogh-Theme/
 │   └── cli/             # 事务化安装/卸载、只读 doctor、隔离启动器与统一 CLI 入口
 ├── themes/              # 数据驱动的主题包（almond-blossom / wheatfield-cypresses / starry-night）
 ├── tools/               # 可复现的 Python/Pillow 调色与 SVG 纹样生成脚本
-├── tests/               # 9 套 Node 原生测试（187 项用例：Schema、生命周期、冲突、传输、隐私等）
+├── tests/               # 10 套 Node 原生测试（200+ 项用例：Schema、生命周期、冲突、传输、隐私等）
 ├── docs/previews/       # 三套主题视觉预览图
 ├── ARTWORK_SOURCES.md   # 画作馆藏编号、授权依据与 27 份资产 SHA-256 清单
 ├── SECURITY.md          # 安全模型、CDP 信任边界与已知限制

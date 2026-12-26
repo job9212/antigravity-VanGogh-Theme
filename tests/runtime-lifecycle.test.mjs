@@ -523,3 +523,119 @@ test('settings Off persists enabled false and prevents bootstrap remount', () =>
   assert.equal(rebooted.getStatus().reason, 'disabled');
   assert.deepEqual(snapshotDom(document), baseline);
 });
+
+test('root style observer switches themes immediately on host CSS var changes including rgb()', () => {
+  const { document, window } = createMockDom();
+  const themes = makeThemes();
+  themes['theme-one'].palette.seeds = { primary: '#A25035', link: '#3D6470', codeForeground: '#24221F', background: '#F4F1EA' };
+  themes['theme-two'].palette.seeds = { primary: '#8E6B32', link: '#4A6B4A', codeForeground: '#24221F', background: '#F4F1EA' };
+  const runtime = loadRuntime(themes)({
+    document,
+    window,
+    config: defaultConfig({ activeTheme: 'auto' }),
+    themes,
+    capabilities: { isDark: false },
+  });
+  runtime.mount();
+  assert.equal(runtime.getStatus().activeTheme, 'theme-one');
+  const styleObserver = [...window.mutationObservers].find((obs) => obs.options.attributeFilter?.includes('style'));
+  assert.ok(styleObserver, 'expected root style MutationObserver');
+  assert.equal(styleObserver.options.subtree, false);
+  // Switch host --primary using CSSOM rgb() form
+  document.documentElement.style.setProperty('--primary', 'rgb(142, 107, 50)');
+  styleObserver.trigger([{ type: 'attributes', attributeName: 'style', target: document.documentElement }]);
+  assert.equal(window.frames.size, 1);
+  for (const cb of [...window.frames.values()]) cb();
+  assert.equal(runtime.getStatus().activeTheme, 'theme-two');
+  // Our own --ag-vg-* writes should not re-trigger another frame
+  window.frames.clear();
+  styleObserver.trigger([{ type: 'attributes', attributeName: 'style', target: document.documentElement }]);
+  assert.equal(window.frames.size, 0);
+  runtime.dispose();
+});
+
+test('runtime handle exposes in-place update and starry-night hover shadow avoids light glow', () => {
+  const { document, window, runtime } = setup();
+  runtime.mount();
+  assert.equal(typeof window.__ag_vg_runtime.update, 'function');
+  const nextStatus = window.__ag_vg_runtime.update(defaultConfig({ activeTheme: 'theme-two' }));
+  assert.equal(nextStatus.activeTheme, 'theme-two');
+  const base = document.querySelector('#ag-vg-style-base').textContent;
+  assert.ok(base.includes('[data-ag-vg-theme="starry-night"] [data-ag-vg-sidebar="1"] .agy-sidebar-raised:hover'));
+  runtime.dispose();
+});
+
+test('closing a light right panel preserves transparency during slide-out without flashing solid', () => {
+  const { document, anchor, runtime } = setup();
+  const scope = new MockElement('div', document);
+  scope.setAttribute('data-side-panel-open', 'true');
+  const panel = new MockElement('aside', document);
+  panel.setAttribute('data-side-panel-body', 'true');
+  const marker = new MockElement('div', document);
+  marker.setAttribute('data-light-panel', '1');
+  panel.appendChild(marker);
+  panel.rect = { left: 800, top: 46, width: 480, height: 700, right: 1280, bottom: 746 };
+  panel.closest = (sel) => (scope.matches(sel) ? scope : null);
+  scope.appendChild(panel);
+  anchor.appendChild(scope);
+  runtime.mount();
+  assert.equal(runtime.getStatus().rightMode, 'light');
+  assert.equal(panel.getAttribute('data-ag-vg-sp-trans'), '1');
+  // Simulate Antigravity flipping data-side-panel-open="false" at start of 500ms slide-out
+  scope.setAttribute('data-side-panel-open', 'false');
+  runtime.update(defaultConfig());
+  assert.equal(runtime.getStatus().rightMode, 'none');
+  // Must stay transparent while sliding out instead of flashing solid beige
+  assert.equal(panel.getAttribute('data-ag-vg-sp-trans'), '1');
+  assert.equal(panel.getAttribute('data-ag-vg-sp-dense'), null);
+  runtime.dispose();
+});
+
+test('proseFont presets pair sans with sans, serif/wenkai with Anthropic Serif, and define heading scale', () => {
+  const { document, runtime } = setup();
+  runtime.mount();
+  assert.equal(runtime.getStatus().proseFont, 'lxgw-wenkai');
+  let css = document.querySelector('#ag-vg-style-typography').textContent;
+  assert.ok(css.includes('LXGW WenKai Screen'));
+  assert.ok(css.includes("'Anthropic Serif'"));
+  assert.ok(css.includes('h3 { font-size: 1.12em !important;'));
+  assert.ok(css.includes('color-mix(in srgb, #FFFFFF 14%, var(--ag-vg-send-btn-bg'));
+
+  runtime.update(defaultConfig({ proseFont: 'noto-sans' }));
+  css = document.querySelector('#ag-vg-style-typography').textContent;
+  const proseLine = css.split('\n').find((line) => line.includes('font-family:') && line.includes('Noto Sans SC') && !line.includes('--font-sans'));
+  assert.ok(proseLine, 'expected Noto Sans SC prose font-family rule');
+  assert.equal(proseLine.includes('Anthropic Serif'), false);
+
+  const base = document.querySelector('#ag-vg-style-base').textContent;
+  assert.ok(base.includes('::selection'));
+  assert.ok(base.includes('position: fixed;'));
+  assert.ok(base.includes('[data-ag-vg-theme="starry-night"] [data-ag-vg-ui="1"] select'));
+  runtime.dispose();
+});
+
+test('side panel observer dynamically binds when panel scope mounts after initial mount', () => {
+  const { document, window, anchor, runtime } = setup();
+  runtime.mount();
+  const initialCount = window.mutationObservers.size;
+  const scope = new MockElement('div', document);
+  scope.setAttribute('data-side-panel-open', 'false');
+  anchor.appendChild(scope);
+  runtime.update(defaultConfig());
+  assert.equal(window.mutationObservers.size, initialCount + 1);
+  const panelObs = [...window.mutationObservers].find((obs) => obs.options.attributeFilter?.includes('data-side-panel-open'));
+  assert.ok(panelObs, 'expected dynamically bound side-panel-open observer');
+  runtime.dispose();
+});
+
+test('maximized light side panel hides overlaid chat and clears shell-canvas backdrop with translucent menus', () => {
+  const { document, runtime } = setup();
+  runtime.mount();
+  const base = document.querySelector('#ag-vg-style-base').textContent;
+  assert.ok(base.includes('[data-testid="aux-pane-split"] > [data-split-overlaid="true"]'));
+  assert.ok(base.includes('.agy-sheet[data-side-panel-maximized="true"]'));
+  assert.ok(base.includes('ag-vg-restore-fade'));
+  assert.ok(base.includes('[data-testid="overview-panel-host-overlay"]'));
+  assert.ok(base.includes('#ag-usage-monitor-portal'));
+  runtime.dispose();
+});

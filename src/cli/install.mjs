@@ -119,7 +119,12 @@ function atomicWrite(filePath, contents) {
   const temporary = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.tmp`);
   try {
     fs.writeFileSync(temporary, contents, { mode: 0o600 });
-    fs.renameSync(temporary, filePath);
+    try {
+      fs.renameSync(temporary, filePath);
+    } catch (renameError) {
+      if (!isLockedDirectoryRenameError(renameError)) throw renameError;
+      fs.writeFileSync(filePath, contents, { mode: 0o600 });
+    }
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -134,6 +139,21 @@ function copyStagedFile(sourcePath, stagedPath) {
   fs.copyFileSync(sourcePath, stagedPath);
 }
 
+function isLockedDirectoryRenameError(error) {
+  return Boolean(error && (error.code === 'EPERM' || error.code === 'EBUSY' || error.code === 'EACCES'));
+}
+
+function pruneEmptySubdirs(rootDir, startDir) {
+  let current = path.resolve(startDir);
+  const root = path.resolve(rootDir);
+  while (current !== root && isSubpathSafe(root, current)) {
+    if (!fs.existsSync(current)) break;
+    if (fs.readdirSync(current).length > 0) break;
+    fs.rmdirSync(current);
+    current = path.dirname(current);
+  }
+}
+
 export async function installTheme({
   distDir,
   pluginDir,
@@ -142,6 +162,8 @@ export async function installTheme({
   dryRun = false,
   conflictDetector,
   failAfterCopyForTest = false,
+  renameSyncForTest,
+  failAfterInPlaceSyncForTest = false,
 } = {}) {
   if (!distDir || !pluginDir || !stateDir) {
     throw new ThemeError('INVALID_ARGS', 'installTheme requires distDir, pluginDir, and stateDir');
@@ -265,6 +287,8 @@ export async function installTheme({
   let targetSwapped = false;
   let configChanged = false;
   let manifestChanged = false;
+  const inPlaceRollback = [];
+  const renameDir = renameSyncForTest || fs.renameSync;
 
   try {
     fs.mkdirSync(path.dirname(stagingDir), { recursive: true });
@@ -280,13 +304,53 @@ export async function installTheme({
     }
     if (failAfterCopyForTest) throw new Error('Simulated failure after copying plugin files');
 
+    let usedInPlaceSync = false;
     if (fs.existsSync(pluginTargetDir)) {
-      fs.renameSync(pluginTargetDir, backupDir);
-      createdBackup = true;
+      try {
+        renameDir(pluginTargetDir, backupDir);
+        createdBackup = true;
+      } catch (renameError) {
+        if (!isLockedDirectoryRenameError(renameError)) throw renameError;
+        usedInPlaceSync = true;
+      }
     }
-    fs.renameSync(stagingDir, pluginTargetDir);
-    createdStaging = false;
-    targetSwapped = true;
+
+    if (usedInPlaceSync) {
+      const finalRelPaths = new Set(plans.map((entry) => entry.relPath));
+      for (const entry of plans) {
+        if (entry.preserveFrom || entry.action === 'unchanged') continue;
+        const stagedPath = path.join(stagingDir, ...entry.relPath.split('/'));
+        const existed = fs.existsSync(entry.targetPath);
+        inPlaceRollback.push(
+          existed
+            ? { targetPath: entry.targetPath, existed: true, contents: fs.readFileSync(entry.targetPath) }
+            : { targetPath: entry.targetPath, existed: false },
+        );
+        fs.mkdirSync(path.dirname(entry.targetPath), { recursive: true });
+        fs.copyFileSync(stagedPath, entry.targetPath);
+        if (sha256File(entry.targetPath) !== entry.sha256 || fs.statSync(entry.targetPath).size !== entry.bytes) {
+          throw new Error(`In-place hash mismatch for ${entry.relPath}`);
+        }
+      }
+      for (const [relPath, priorEntry] of priorEntries) {
+        if (finalRelPaths.has(relPath)) continue;
+        if (!fs.existsSync(priorEntry.targetPath)) continue;
+        inPlaceRollback.push({
+          targetPath: priorEntry.targetPath,
+          existed: true,
+          contents: fs.readFileSync(priorEntry.targetPath),
+        });
+        fs.rmSync(priorEntry.targetPath, { force: true });
+        pruneEmptySubdirs(pluginTargetDir, path.dirname(priorEntry.targetPath));
+      }
+      if (failAfterInPlaceSyncForTest) throw new Error('Simulated failure after in-place plugin sync');
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      createdStaging = false;
+    } else {
+      renameDir(stagingDir, pluginTargetDir);
+      createdStaging = false;
+      targetSwapped = true;
+    }
 
     if (withRuntime && !config.enabled) {
       saveRuntimeConfig({ ...config, enabled: true }, configPath);
@@ -308,6 +372,19 @@ export async function installTheme({
         if (manifestExisted) atomicWrite(manifestPath, originalManifest);
         else fs.rmSync(manifestPath, { force: true });
       } catch (error) { rollbackErrors.push(error); }
+    }
+    if (inPlaceRollback.length > 0) {
+      for (const record of [...inPlaceRollback].reverse()) {
+        try {
+          if (record.existed) {
+            fs.mkdirSync(path.dirname(record.targetPath), { recursive: true });
+            fs.writeFileSync(record.targetPath, record.contents);
+          } else {
+            fs.rmSync(record.targetPath, { force: true });
+            pruneEmptySubdirs(pluginTargetDir, path.dirname(record.targetPath));
+          }
+        } catch (error) { rollbackErrors.push(error); }
+      }
     }
     if (targetSwapped) {
       try { fs.rmSync(pluginTargetDir, { recursive: true, force: true }); } catch (error) { rollbackErrors.push(error); }

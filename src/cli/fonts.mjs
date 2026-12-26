@@ -61,20 +61,24 @@ function extractZip(zipPath, destDir, platform) {
   execFileSync('unzip', ['-qo', zipPath, '-d', destDir], { stdio: 'pipe' });
 }
 
-function registerWindowsFonts(fontEntries) {
-  if (fontEntries.length === 0) return;
-  const payload = JSON.stringify(fontEntries);
-  const script = [
+export function buildWindowsFontRegistrationScript() {
+  return [
     '$ErrorActionPreference = "Stop"',
     '$items = ConvertFrom-Json $env:AG_VG_FONT_REG_JSON',
     '$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts")',
     'foreach ($item in $items) { $key.SetValue($item.regName, $item.targetPath, [Microsoft.Win32.RegistryValueKind]::String) }',
     '$key.Close()',
-    'Add-Type -Namespace AgVgFont -Name Native -MemberDefinition "[DllImport(\\"gdi32.dll\\", CharSet=CharSet.Unicode)] public static extern int AddFontResourceW(string lpFileName); [DllImport(\\"user32.dll\\")] public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);"',
+    `Add-Type -Namespace AgVgFont -Name Native -MemberDefinition '[DllImport("gdi32.dll", CharSet=CharSet.Unicode)] public static extern int AddFontResourceW(string lpFileName); [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);'`,
     'foreach ($item in $items) { [void][AgVgFont.Native]::AddFontResourceW($item.targetPath) }',
     '$res = [IntPtr]::Zero',
     '[void][AgVgFont.Native]::SendMessageTimeoutW([IntPtr]0xffff, 0x001D, [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$res)',
   ].join('; ');
+}
+
+function registerWindowsFonts(fontEntries) {
+  if (fontEntries.length === 0) return;
+  const payload = JSON.stringify(fontEntries);
+  const script = buildWindowsFontRegistrationScript();
   execFileSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', script],

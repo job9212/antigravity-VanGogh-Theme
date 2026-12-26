@@ -59,9 +59,15 @@ function removeEmptyOwnedDirectories(pluginTargetDir, entries) {
 
 function atomicWriteManifest(manifestPath, manifest) {
   const temporary = path.join(path.dirname(manifestPath), `.${INSTALL_MANIFEST_NAME}.${process.pid}.tmp`);
+  const payload = canonicalJsonStringify(manifest);
   try {
-    fs.writeFileSync(temporary, canonicalJsonStringify(manifest), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temporary, manifestPath);
+    fs.writeFileSync(temporary, payload, { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.renameSync(temporary, manifestPath);
+    } catch (renameError) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(renameError?.code)) throw renameError;
+      fs.writeFileSync(manifestPath, payload, { encoding: 'utf8', mode: 0o600 });
+    }
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -135,6 +141,7 @@ export async function uninstallTheme({ pluginDir, stateDir, dryRun = false, forc
   removeEmptyOwnedDirectories(pluginTargetDir, manifest.files);
 
   if (configExists && config.enabled) saveRuntimeConfig({ ...config, enabled: false }, configPath);
+  fs.rmSync(path.join(resolvedStateDir, 'launch-vangogh.vbs'), { force: true });
   let warning;
   if (toPreserve.length === 0) {
     fs.rmSync(manifestPath, { force: true });

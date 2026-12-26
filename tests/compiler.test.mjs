@@ -77,11 +77,12 @@ test('generated official plugin theme JSON respects the UTF-8 byte limit', () =>
 test('official plugin output matches the Antigravity theme schema', () => {
   withBuild(({ distDir, options }) => {
     buildAll(options);
+    const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
     const metadata = JSON.parse(fs.readFileSync(path.join(distDir, 'plugin', 'plugin.json'), 'utf8'));
     assert.deepEqual(metadata, {
       name: 'antigravity-vangogh-theme',
       displayName: 'Van Gogh · Masterpieces',
-      version: '0.2.0',
+      version: pkg.version,
       description: metadata.description,
       logo: 'assets/logo.svg',
     });

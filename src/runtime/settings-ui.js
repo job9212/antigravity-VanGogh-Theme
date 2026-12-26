@@ -9,10 +9,25 @@
     const themeLabel = rt.createNode('label', card);
     themeLabel.textContent = 'Artwork theme';
     const select = rt.createNode('select', themeLabel);
+    const autoOption = rt.createNode('option', select);
+    autoOption.value = 'auto';
+    autoOption.textContent = 'Auto (Follow Host)';
     for (const [id, entry] of Object.entries(rt.themes)) {
       const option = rt.createNode('option', select);
       option.value = id;
       option.textContent = entry.theme?.name || id;
+    }
+    const fontLabel = rt.createNode('label', card);
+    fontLabel.textContent = 'Chinese prose font';
+    const fontSelect = rt.createNode('select', fontLabel);
+    for (const [value, label] of [
+      ['noto-serif', '思源宋体 (Noto Serif SC)'],
+      ['noto-sans', '思源黑体 (Noto Sans SC)'],
+      ['lxgw-wenkai', '霞鹜文楷 (LXGW WenKai)'],
+    ]) {
+      const option = rt.createNode('option', fontSelect);
+      option.value = value;
+      option.textContent = label;
     }
     const controls = [
       ['fullCanvas', 'Full Canvas'],
@@ -44,12 +59,17 @@
       save(rt, config);
       rt.update(config);
     });
+    rt.listen(fontSelect, 'change', () => {
+      const config = { ...rt.config, proseFont: fontSelect.value };
+      save(rt, config);
+      rt.update(config);
+    });
     rt.listen(off, 'change', () => {
       const config = { ...rt.config, enabled: !off.checked };
       save(rt, config);
       rt.update(config);
     });
-    rt.settings = { card, select, checkboxes, off };
+    rt.settings = { card, select, fontSelect, checkboxes, off };
     update(rt);
   }
 
@@ -62,10 +82,20 @@
     if (!ui) return;
     const path = String(rt.window.location?.pathname || '/').replace(/\/+$/u, '');
     const open = /^\/settings?(?:\/|$)/u.test(path) && (!path.includes('/') || /appearance/iu.test(path) || path === '/settings' || path === '/setting');
-    ui.card.style.setProperty('display', open ? '' : 'none');
-    ui.select.value = rt.state.activeTheme || rt.config.activeTheme;
-    for (const [key, input] of ui.checkboxes) input.checked = rt.config.features[key] === true;
-    ui.off.checked = rt.config.enabled === false;
+    const nextDisplay = open ? '' : 'none';
+    if (ui.card.style.getPropertyValue('display') !== nextDisplay) {
+      ui.card.style.setProperty('display', nextDisplay);
+    }
+    const nextSelectValue = rt.config.activeTheme === 'auto' ? 'auto' : (rt.state.activeTheme || rt.config.activeTheme);
+    if (ui.select.value !== nextSelectValue) ui.select.value = nextSelectValue;
+    const nextFontValue = rt.config.proseFont || 'lxgw-wenkai';
+    if (ui.fontSelect && ui.fontSelect.value !== nextFontValue) ui.fontSelect.value = nextFontValue;
+    for (const [key, input] of ui.checkboxes) {
+      const checked = rt.config.features[key] === true;
+      if (input.checked !== checked) input.checked = checked;
+    }
+    const offChecked = rt.config.enabled === false;
+    if (ui.off.checked !== offChecked) ui.off.checked = offChecked;
   }
 
   return { mount, update, PREFS_KEY };

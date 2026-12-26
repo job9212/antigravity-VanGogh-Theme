@@ -12,14 +12,16 @@ import {
   createCdpClient,
   inspectTarget,
   injectOnce,
+  updateConfigOnce,
   teardownTarget,
 } from './lifecycle.mjs';
 
-function modificationTime(filePath) {
+function fileFingerprint(filePath) {
   try {
-    return fs.statSync(filePath).mtimeMs;
+    const stat = fs.statSync(filePath);
+    return { mtimeMs: stat.mtimeMs, key: `${stat.mtimeMs}:${stat.size}` };
   } catch {
-    return 0;
+    return { mtimeMs: 0, key: '0:0' };
   }
 }
 
@@ -32,6 +34,7 @@ export function createDaemon({
   chuanbanDir,
   pollMs = 1500,
   maxRetries = 5,
+  watchFiles = false,
   WebSocketImpl,
   fetchImpl,
   conflictDetector = detectExternalConflict,
@@ -40,9 +43,13 @@ export function createDaemon({
 }) {
   let lock = null;
   let timer = null;
+  let wakeTimer = null;
   let tickPromise = null;
   let running = false;
   let retries = 0;
+  let cachedBundleKey = null;
+  let cachedBundleSource = null;
+  const watchers = [];
   const clients = new Map();
   const injected = new Map();
   const status = {
@@ -66,21 +73,81 @@ export function createDaemon({
     return { ...status };
   }
 
+  function closeWatchers() {
+    if (wakeTimer) {
+      clearTimeout(wakeTimer);
+      wakeTimer = null;
+    }
+    for (const watcher of watchers.splice(0)) {
+      try { watcher.close(); } catch {}
+    }
+  }
+
+  function triggerFastWake() {
+    if (!running || wakeTimer) return;
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      if (!running) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      tick().catch((error) => {
+        try { onFatal?.(error); } catch {}
+      }).finally(() => {
+        if (running) schedule();
+      });
+    }, 120);
+    wakeTimer.unref?.();
+  }
+
+  function startWatchers() {
+    if (!watchFiles || watchers.length > 0) return;
+    const dirs = new Set([
+      ...(userDataDirs || []),
+      configPath ? path.dirname(path.resolve(configPath)) : null,
+      bundlePath ? path.dirname(path.resolve(bundlePath)) : null,
+    ].filter(Boolean));
+    const interesting = new Set([
+      'DevToolsActivePort',
+      configPath ? path.basename(configPath) : '',
+      bundlePath ? path.basename(bundlePath) : '',
+    ]);
+    for (const dir of dirs) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        const watcher = fs.watch(dir, { persistent: false }, (_event, filename) => {
+          if (!filename || interesting.has(String(filename))) triggerFastWake();
+        });
+        watcher.on('error', () => {});
+        watchers.push(watcher);
+      } catch {}
+    }
+  }
+
+  function readBundleCached(bundleKey) {
+    if (cachedBundleKey === bundleKey && cachedBundleSource !== null) return cachedBundleSource;
+    const source = fs.readFileSync(bundlePath, 'utf8');
+    cachedBundleKey = bundleKey;
+    cachedBundleSource = source;
+    return source;
+  }
+
   async function closeClients(teardown = false) {
     const entries = [...clients.entries()];
     clients.clear();
     injected.clear();
     status.targets = 0;
     if (teardown) {
-      for (const [, client] of entries) {
+      await Promise.all(entries.map(async ([, client]) => {
         try { await teardownTarget(client); } catch {}
-      }
+      }));
     }
-    for (const [, client] of entries) {
+    await Promise.all(entries.map(async ([, client]) => {
       try { await client.close(); } catch (error) {
         log('warn', `Cannot close CDP client: ${error?.message || error}`);
       }
-    }
+    }));
   }
 
   function succeed(reason) {
@@ -98,7 +165,8 @@ export function createDaemon({
     status.retries = retries;
     status.lastError = sanitizeForLog(error?.message || error);
     status.conflict = conflict;
-    const exponential = Math.min(60_000, Math.max(1, pollMs) * (2 ** Math.max(0, retries - 1)));
+    const capMs = error?.code === 'TIMEOUT' ? Math.max(pollMs, 5_000) : 60_000;
+    const exponential = Math.min(capMs, Math.max(1, pollMs) * (2 ** Math.max(0, retries - 1)));
     status.backoffMs = Math.max(1, Math.floor(exponential * (0.5 + Math.random())));
     const terminal = conflict || retries >= maxRetries;
     if (terminal) {
@@ -107,6 +175,7 @@ export function createDaemon({
       status.reason = conflict ? 'external-conflict' : 'error';
       if (timer) clearTimeout(timer);
       timer = null;
+      closeWatchers();
       lock?.release();
       lock = null;
     } else {
@@ -117,16 +186,22 @@ export function createDaemon({
   }
 
   async function discoverTargets() {
-    const targets = [];
-    let lastError = null;
-    for (const userDataDir of userDataDirs || []) {
+    const dirs = userDataDirs || [];
+    if (!dirs.length) return [];
+    const results = await Promise.all(dirs.map(async (userDataDir) => {
       try {
         const { port } = await readDevToolsActivePort({ userDataDirs: [userDataDir] });
         const found = await listWorkbenchTargets({ port, fetchImpl });
-        targets.push(...found.map((target) => ({ target, port })));
+        return { targets: found.map((target) => ({ target, port })), error: null };
       } catch (error) {
-        lastError = error;
+        return { targets: [], error };
       }
+    }));
+    const targets = [];
+    let lastError = null;
+    for (const entry of results) {
+      if (entry.targets.length) targets.push(...entry.targets);
+      if (entry.error) lastError = entry.error;
     }
     if (!targets.length && lastError) throw lastError;
     return targets;
@@ -143,8 +218,11 @@ export function createDaemon({
       throw error;
     }
     status.enabled = config.enabled === true;
-    status.bundleMtimeMs = modificationTime(bundlePath);
-    status.configMtimeMs = modificationTime(configPath);
+    const bundleInfo = fileFingerprint(bundlePath);
+    const configInfo = fileFingerprint(configPath);
+    const configKey = `${configInfo.key}:${JSON.stringify(config)}`;
+    status.bundleMtimeMs = bundleInfo.mtimeMs;
+    status.configMtimeMs = configInfo.mtimeMs;
     if (!status.enabled) {
       await closeClients(true);
       status.conflict = false;
@@ -161,9 +239,9 @@ export function createDaemon({
     const targets = await discoverTargets();
     const activeKeys = new Set();
     let mounted = 0;
-    for (const { target, port } of targets) {
+    const targetJobs = targets.map(async ({ target, port }) => {
       const wsUrl = target.webSocketDebuggerUrl;
-      if (typeof wsUrl !== 'string') continue;
+      if (typeof wsUrl !== 'string') return false;
       const key = target.id || wsUrl;
       activeKeys.add(key);
       let client = clients.get(key);
@@ -183,17 +261,23 @@ export function createDaemon({
           || verdict.allowRuntime !== true || verdict.conflict !== false) {
           throw new ThemeError('EXTERNAL_CONFLICT', `External theme conflict: ${verdict?.reason || 'unknown'}`);
         }
-        if (!inspection?.isTopWindow || inspection?.pageType === 'plugin' || !inspection?.hasWorkbenchAnchor) continue;
-        if (inspection.disabledByUser === true || inspection.selfStatus?.disabledByUser === true) continue;
-        const fingerprint = `${status.bundleMtimeMs}:${status.configMtimeMs}`;
-        if (injected.get(key) === fingerprint && inspection.selfStatus?.mounted) {
-          mounted += 1;
-          continue;
+        if (!inspection?.isTopWindow || inspection?.pageType === 'plugin' || !inspection?.hasWorkbenchAnchor) return false;
+        if (inspection.disabledByUser === true || inspection.selfStatus?.disabledByUser === true) return false;
+        const prev = injected.get(key);
+        if (prev && prev.bundleKey === bundleInfo.key && prev.configKey === configKey && inspection.selfStatus?.mounted) {
+          return true;
         }
-        const bundleSource = fs.readFileSync(bundlePath, 'utf8');
-        await injectOnce(client, { bundleSource, config, homeDir, chuanbanDir });
-        injected.set(key, fingerprint);
-        mounted += 1;
+        if (prev && prev.bundleKey === bundleInfo.key && inspection.selfStatus?.mounted) {
+          const updated = await updateConfigOnce(client, config);
+          if (updated && updated.mounted === true) {
+            injected.set(key, { bundleKey: bundleInfo.key, configKey });
+            return true;
+          }
+        }
+        const bundleSource = readBundleCached(bundleInfo.key);
+        await injectOnce(client, { bundleSource, config, homeDir, chuanbanDir, inspection });
+        injected.set(key, { bundleKey: bundleInfo.key, configKey });
+        return true;
       } catch (error) {
         if (error?.code !== 'EXTERNAL_CONFLICT') {
           clients.delete(key);
@@ -202,7 +286,24 @@ export function createDaemon({
         }
         throw error;
       }
+    });
+    const settled = await Promise.allSettled(targetJobs);
+    let firstConflict = null;
+    let firstError = null;
+    let succeededTargets = 0;
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled') {
+        succeededTargets += 1;
+        if (outcome.value) mounted += 1;
+      } else {
+        const err = outcome.reason;
+        if (err?.code === 'EXTERNAL_CONFLICT' && !firstConflict) firstConflict = err;
+        else if (!firstError) firstError = err;
+      }
     }
+    if (firstConflict) throw firstConflict;
+    if (firstError && succeededTargets === 0) throw firstError;
+    if (firstError) log('warn', `Isolated CDP target error: ${firstError?.message || firstError}`);
     for (const [key, client] of [...clients]) {
       if (activeKeys.has(key)) continue;
       clients.delete(key);
@@ -245,6 +346,7 @@ export function createDaemon({
     status.lastError = null;
     retries = 0;
     status.retries = 0;
+    startWatchers();
     await tick();
     schedule();
     return snapshot();
@@ -255,10 +357,13 @@ export function createDaemon({
     status.running = false;
     if (timer) clearTimeout(timer);
     timer = null;
+    closeWatchers();
     if (tickPromise) {
       try { await tickPromise; } catch {}
     }
     await closeClients(true);
+    cachedBundleKey = null;
+    cachedBundleSource = null;
     lock?.release();
     lock = null;
     status.enabled = false;
@@ -280,6 +385,7 @@ async function runFromCommandLine() {
     configPath: path.join(stateDir, 'config.json'),
     userDataDirs: resolveAntigravityUserDataDirs(),
     maxRetries: Infinity,
+    watchFiles: true,
     onFatal: (error) => {
       process.exitCode = error?.exitCode || 1;
     },

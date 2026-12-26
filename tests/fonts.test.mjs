@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { installFontsFromPath } from '../src/cli/fonts.mjs';
+import { buildWindowsFontRegistrationScript, installFontsFromPath } from '../src/cli/fonts.mjs';
 import { EXIT_CODES } from '../src/shared/errors.mjs';
 
 test('installFontsFromPath validates missing paths and dry-run scans cleanly with zero writes', (t) => {
@@ -40,4 +41,25 @@ test('installFontsFromPath validates missing paths and dry-run scans cleanly wit
   assert.equal(live.installedCount, 2);
   assert.equal(fs.existsSync(path.join(live.targetDir, 'SarasaUiSC-Regular.ttf')), true);
   assert.equal(fs.existsSync(path.join(live.targetDir, 'AnthropicSerif-Regular.ttf')), true);
+});
+
+test('buildWindowsFontRegistrationScript produces valid PowerShell Add-Type syntax', () => {
+  const script = buildWindowsFontRegistrationScript();
+  assert.ok(script.includes("Add-Type -Namespace AgVgFont -Name Native -MemberDefinition '"));
+  assert.ok(script.includes('[DllImport("gdi32.dll", CharSet=CharSet.Unicode)]'));
+  assert.ok(!script.includes('\\"'));
+  if (process.platform === 'win32') {
+    const parseCheck = [
+      '$errors = $null',
+      '[void][System.Management.Automation.Language.Parser]::ParseInput($env:AG_VG_PS_CHECK, [ref]$null, [ref]$errors)',
+      'if ($errors.Count -gt 0) { throw ($errors | Out-String) }',
+    ].join('; ');
+    assert.doesNotThrow(() => {
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parseCheck], {
+        stdio: 'pipe',
+        windowsHide: true,
+        env: { ...process.env, AG_VG_PS_CHECK: script },
+      });
+    });
+  }
 });

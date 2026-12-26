@@ -3,8 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { buildAll, loadRuntimeSources, verifyBuild } from '../shared/compiler.mjs';
-import { loadRuntimeConfig } from '../shared/config.mjs';
 import { EXIT_CODES, ThemeError } from '../shared/errors.mjs';
 import {
   resolveAntigravityPluginDir,
@@ -12,27 +10,6 @@ import {
   resolveRuntimeStateDir,
   sanitizeForLog,
 } from '../shared/paths.mjs';
-import { formatDoctorReport, runDoctor } from './doctor.mjs';
-import { installFontsFromPath } from './fonts.mjs';
-import { installTheme } from './install.mjs';
-import {
-  buildLauncherPlan,
-  checkSafeRelaunch,
-  createStandaloneShortcut,
-  resolveAntigravityExecutable,
-  startBackgroundDaemon,
-  stopBackgroundDaemon,
-} from './launcher.mjs';
-import { uninstallTheme } from './uninstall.mjs';
-import { assertNoExternalConflict } from '../daemon/conflict.mjs';
-import { createDaemon } from '../daemon/daemon.mjs';
-import {
-  createCdpClient,
-  injectOnce,
-  listWorkbenchTargets,
-  readDevToolsActivePort,
-  teardownTarget,
-} from '../daemon/lifecycle.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const distDir = path.join(rootDir, 'dist');
@@ -142,6 +119,16 @@ function writeJson(value, privatePaths = []) {
 }
 
 async function runInject(flags) {
+  const [{ loadRuntimeConfig }, {
+    createCdpClient,
+    injectOnce,
+    listWorkbenchTargets,
+    readDevToolsActivePort,
+    teardownTarget,
+  }] = await Promise.all([
+    import('../shared/config.mjs'),
+    import('../daemon/lifecycle.mjs'),
+  ]);
   const stateDir = defaultStateDir(flags);
   const config = loadRuntimeConfig(path.join(stateDir, 'config.json'));
   if (!flags.teardown && !config.enabled) {
@@ -158,25 +145,20 @@ async function runInject(flags) {
     throw new ThemeError('UNSUPPORTED_ENV', 'No Antigravity workbench target found on loopback CDP.');
   }
   const bundleSource = flags.teardown ? '' : fs.readFileSync(bundlePath, 'utf8');
-  const results = [];
-  for (const target of targets) {
+  const results = await Promise.all(targets.map(async (target) => {
     const client = createCdpClient({ wsUrl: target.webSocketDebuggerUrl, expectedPort: port, targetId: target.id });
     try {
       await client.connect();
       if (flags.teardown) {
         const res = await teardownTarget(client);
-        results.push({ id: target.id, action: 'teardown', result: res });
-      } else {
-        const res = await injectOnce(client, {
-          bundleSource,
-          config,
-        });
-        results.push({ id: target.id, action: 'inject', result: res });
+        return { id: target.id, action: 'teardown', result: res };
       }
+      const res = await injectOnce(client, { bundleSource, config });
+      return { id: target.id, action: 'inject', result: res };
     } finally {
       await client.close();
     }
-  }
+  }));
   if (flags.json) {
     writeJson({ ok: true, targets: results }, [rootDir, stateDir]);
   } else {
@@ -188,6 +170,7 @@ async function run(command, rawFlags) {
   const flags = parseFlags(rawFlags);
 
   if (command === 'build') {
+    const { buildAll, loadRuntimeSources } = await import('../shared/compiler.mjs');
     const result = buildAll({
       rootDir,
       themesDir: path.join(rootDir, 'themes'),
@@ -199,6 +182,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'verify') {
+    const { verifyBuild } = await import('../shared/compiler.mjs');
     verifyBuild(distDir);
     process.stdout.write('Verified dist/ hashes, size limits, and privacy checks.\n');
     return;
@@ -209,6 +193,7 @@ async function run(command, rawFlags) {
       throw new ThemeError('VALIDATION_FAILED', 'dist/ is not built yet. Run "build" first before "install --dry-run".');
     }
     if (!fs.existsSync(path.join(distDir, 'manifest.json'))) {
+      const { buildAll, loadRuntimeSources } = await import('../shared/compiler.mjs');
       buildAll({
         rootDir,
         themesDir: path.join(rootDir, 'themes'),
@@ -216,6 +201,7 @@ async function run(command, rawFlags) {
         runtimeFiles: loadRuntimeSources(path.join(rootDir, 'src', 'runtime')),
       });
     }
+    const { installTheme } = await import('./install.mjs');
     const result = await installTheme({
       distDir,
       pluginDir: defaultPluginParentDir(flags),
@@ -236,6 +222,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'uninstall') {
+    const { uninstallTheme } = await import('./uninstall.mjs');
     const result = await uninstallTheme({
       pluginDir: defaultPluginParentDir(flags),
       stateDir: defaultStateDir(flags),
@@ -259,6 +246,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'doctor' || command === 'status') {
+    const { formatDoctorReport, runDoctor } = await import('./doctor.mjs');
     const report = await runDoctor({
       distDir,
       pluginDir: defaultPluginParentDir(flags),
@@ -281,6 +269,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'daemon') {
+    const { createDaemon } = await import('../daemon/daemon.mjs');
     const stateDir = defaultStateDir(flags);
     const daemon = createDaemon({
       stateDir,
@@ -288,6 +277,7 @@ async function run(command, rawFlags) {
       configPath: path.join(stateDir, 'config.json'),
       userDataDirs: resolveAntigravityUserDataDirs(),
       maxRetries: Infinity,
+      watchFiles: true,
       onFatal: (error) => {
         process.exitCode = error instanceof ThemeError ? error.exitCode : EXIT_CODES.UNEXPECTED;
       },
@@ -303,6 +293,11 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'start-daemon') {
+    const [{ loadRuntimeConfig }, { assertNoExternalConflict }, { startBackgroundDaemon }] = await Promise.all([
+      import('../shared/config.mjs'),
+      import('../daemon/conflict.mjs'),
+      import('./launcher.mjs'),
+    ]);
     const stateDir = defaultStateDir(flags);
     const config = loadRuntimeConfig(path.join(stateDir, 'config.json'));
     if (!config.enabled) {
@@ -320,6 +315,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'stop-daemon') {
+    const { stopBackgroundDaemon } = await import('./launcher.mjs');
     const stateDir = defaultStateDir(flags);
     const res = stopBackgroundDaemon({ stateDir });
     if (flags.json) writeJson(res, [rootDir, stateDir]);
@@ -329,19 +325,23 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'create-shortcut') {
+    const { createStandaloneShortcut, resolveAntigravityExecutable } = await import('./launcher.mjs');
     const res = createStandaloneShortcut({
       executablePath: flags.executable ? path.resolve(flags.executable) : resolveAntigravityExecutable(),
       userDataDir: resolveAntigravityUserDataDirs()[0],
       outputDir: flags.outDir,
+      cliPath: fileURLToPath(import.meta.url),
+      stateDir: defaultStateDir(flags),
       dryRun: flags.dryRun,
     });
-    if (flags.json) writeJson(res, [rootDir]);
+    if (flags.json) writeJson(res, [rootDir, defaultStateDir(flags)]);
     else if (res.dryRun) process.stdout.write(`Dry-run: would create standalone shortcut "${res.plan.shortcutName}".\n`);
     else process.stdout.write(`Created standalone shortcut "${res.plan.shortcutName}" (official shortcuts untouched).\n`);
     return;
   }
 
   if (command === 'install-fonts') {
+    const { installFontsFromPath } = await import('./fonts.mjs');
     const res = installFontsFromPath({ fromPath: flags.from, dryRun: flags.dryRun });
     if (flags.json) writeJson(res, [rootDir]);
     else if (res.dryRun) process.stdout.write(`Dry-run: found ${res.plannedCount} font file(s) and ${res.zipCount} archive(s).\n`);
@@ -350,6 +350,7 @@ async function run(command, rawFlags) {
   }
 
   if (command === 'relaunch') {
+    const { buildLauncherPlan, checkSafeRelaunch, resolveAntigravityExecutable } = await import('./launcher.mjs');
     checkSafeRelaunch({ allowSelfRelaunch: flags.allowSelfRelaunch });
     const plan = buildLauncherPlan({
       executablePath: flags.executable ? path.resolve(flags.executable) : resolveAntigravityExecutable(),

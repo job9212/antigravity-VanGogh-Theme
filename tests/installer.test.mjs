@@ -13,7 +13,7 @@ import { createFixtureTheme } from './fixtures.mjs';
 import { INSTALL_MANIFEST_NAME, OWNER_ID, installTheme } from '../src/cli/install.mjs';
 import { uninstallTheme } from '../src/cli/uninstall.mjs';
 import { formatDoctorReport, runDoctor } from '../src/cli/doctor.mjs';
-import { buildLauncherPlan, checkSafeRelaunch } from '../src/cli/launcher.mjs';
+import { buildLauncherPlan, buildWindowsLauncherVbs, checkSafeRelaunch, stopBackgroundDaemon } from '../src/cli/launcher.mjs';
 
 const cliPath = fileURLToPath(new URL('../src/cli/index.mjs', import.meta.url));
 const projectRoot = path.resolve(path.dirname(cliPath), '..', '..');
@@ -539,4 +539,127 @@ test('uninstall rejects a symlink or junction replacing the plugin root director
       assert.equal(fs.readFileSync(externalVictim, 'utf8'), 'DO-NOT-DELETE');
     }
   });
+});
+
+test('reinstall falls back to transactional in-place sync when directory rename fails with EPERM', async () => {
+  await withHarness(async (harness) => {
+    const first = await installTheme(installOptions(harness));
+    const userAdded = path.join(first.pluginTargetDir, 'notes', 'keep.txt');
+    fs.mkdirSync(path.dirname(userAdded), { recursive: true });
+    fs.writeFileSync(userAdded, 'user note');
+
+    // Add a stale unmodified owned file to prior manifest so we verify removal in-place
+    const staleRel = 'themes/stale.json';
+    const stalePath = path.join(first.pluginTargetDir, ...staleRel.split('/'));
+    fs.writeFileSync(stalePath, '{"stale":true}\n');
+    const priorManifest = JSON.parse(fs.readFileSync(first.manifestPath, 'utf8'));
+    priorManifest.files.push({
+      relPath: staleRel,
+      targetPath: stalePath,
+      sha256: sha256File(stalePath),
+      bytes: fs.statSync(stalePath).size,
+    });
+    fs.writeFileSync(first.manifestPath, JSON.stringify(priorManifest, null, 2));
+
+    // Mutate dist/plugin/plugin.json and its manifest hash to simulate a version bump
+    const distPluginJson = path.join(harness.distDir, 'plugin', 'plugin.json');
+    const updatedPluginJson = `${fs.readFileSync(distPluginJson, 'utf8').trim()}\n`;
+    const parsedPlugin = JSON.parse(updatedPluginJson);
+    parsedPlugin.version = '0.2.1';
+    const nextPluginText = `${JSON.stringify(parsedPlugin, null, 2)}\n`;
+    fs.writeFileSync(distPluginJson, nextPluginText);
+    const buildManifestPath = path.join(harness.distDir, 'manifest.json');
+    const buildManifest = JSON.parse(fs.readFileSync(buildManifestPath, 'utf8'));
+    buildManifest.files['plugin/plugin.json'] = {
+      sha256: sha256File(distPluginJson),
+      bytes: fs.statSync(distPluginJson).size,
+    };
+    fs.writeFileSync(buildManifestPath, JSON.stringify(buildManifest, null, 2));
+
+    const epermRename = (from, to) => {
+      if (path.resolve(from) === path.resolve(first.pluginTargetDir)) {
+        const err = new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`);
+        err.code = 'EPERM';
+        throw err;
+      }
+      return fs.renameSync(from, to);
+    };
+
+    const upgraded = await installTheme(installOptions(harness, {
+      withRuntime: true,
+      renameSyncForTest: epermRename,
+    }));
+    assert.equal(upgraded.runtimeEnabled, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(first.pluginTargetDir, 'plugin.json'), 'utf8')).version, '0.2.1');
+    assert.equal(fs.readFileSync(userAdded, 'utf8'), 'user note');
+    assert.equal(fs.existsSync(stalePath), false);
+    assert.deepEqual(fs.readdirSync(harness.pluginDir), [OWNER_ID]);
+    const nextManifest = JSON.parse(fs.readFileSync(first.manifestPath, 'utf8'));
+    assert.equal(nextManifest.runtimeEnabled, true);
+    assert.equal(nextManifest.files.some((entry) => entry.relPath === staleRel), false);
+  });
+});
+
+test('in-place fallback rolls back modified files if a later step fails', async () => {
+  await withHarness(async (harness) => {
+    const first = await installTheme(installOptions(harness));
+    const distPluginJson = path.join(harness.distDir, 'plugin', 'plugin.json');
+    const parsedPlugin = JSON.parse(fs.readFileSync(distPluginJson, 'utf8'));
+    parsedPlugin.version = '0.2.2';
+    fs.writeFileSync(distPluginJson, `${JSON.stringify(parsedPlugin, null, 2)}\n`);
+    const buildManifestPath = path.join(harness.distDir, 'manifest.json');
+    const buildManifest = JSON.parse(fs.readFileSync(buildManifestPath, 'utf8'));
+    buildManifest.files['plugin/plugin.json'] = {
+      sha256: sha256File(distPluginJson),
+      bytes: fs.statSync(distPluginJson).size,
+    };
+    fs.writeFileSync(buildManifestPath, JSON.stringify(buildManifest, null, 2));
+
+    const beforePlugin = snapshotTree(harness.pluginDir);
+    const beforeState = snapshotTree(harness.stateDir);
+    const epermRename = (from, to) => {
+      if (path.resolve(from) === path.resolve(first.pluginTargetDir)) {
+        const err = new Error('EPERM: locked directory');
+        err.code = 'EPERM';
+        throw err;
+      }
+      return fs.renameSync(from, to);
+    };
+
+    await assert.rejects(
+      installTheme(installOptions(harness, {
+        withRuntime: true,
+        renameSyncForTest: epermRename,
+        failAfterInPlaceSyncForTest: true,
+      })),
+      (error) => error.code === 'INSTALL_FAILED' && error.exitCode === EXIT_CODES.INSTALL_FAILED,
+    );
+    assert.deepEqual(snapshotTree(harness.pluginDir), beforePlugin);
+    assert.deepEqual(snapshotTree(harness.stateDir), beforeState);
+  });
+});
+
+test('Windows launcher VBS writes UTF-16 LE BOM with Chinese path safety and state-dir', () => {
+  const buf = buildWindowsLauncherVbs({
+    executablePath: 'C:\\Users\\测试用户\\Antigravity.exe',
+    nodePath: 'C:\\Program Files\\nodejs\\node.exe',
+    cliPath: 'D:\\工作区\\src\\cli\\index.mjs',
+    stateDir: 'C:\\Users\\测试用户\\.gemini\\antigravity\\vangogh-theme',
+  });
+  assert.equal(buf[0], 0xFF);
+  assert.equal(buf[1], 0xFE);
+  const decoded = buf.subarray(2).toString('utf16le');
+  assert.ok(decoded.includes('测试用户'));
+  assert.ok(decoded.includes('--remote-debugging-port=0'));
+  assert.ok(decoded.includes('--state-dir'));
+});
+
+test('stopBackgroundDaemon cleans up stale daemon locks safely', (t) => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-vg-stop-'));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const lockPath = path.join(stateDir, 'daemon.lock');
+  fs.writeFileSync(lockPath, JSON.stringify({ ownerId: OWNER_ID, pid: 4294967295 }));
+  const res = stopBackgroundDaemon({ stateDir });
+  assert.equal(res.stopped, true);
+  assert.equal(fs.existsSync(lockPath), false);
 });

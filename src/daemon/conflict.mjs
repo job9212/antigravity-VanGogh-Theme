@@ -68,7 +68,7 @@ function readDaemonMarker(chuanbanDir) {
 }
 
 export function detectExternalConflict({ homeDir, chuanbanDir, liveProbeResult = {} } = {}) {
-  const patchDir = chuanbanDir ?? path.join(resolveHomeDir({ AG_VG_HOME: homeDir }), '.gemini', 'antigravity', 'theme-patch');
+  const patchDir = chuanbanDir ?? path.join(resolveHomeDir(homeDir ? { AG_VG_HOME: homeDir } : process.env), '.gemini', 'antigravity', 'theme-patch');
   const probe = liveProbeResult && typeof liveProbeResult === 'object' ? liveProbeResult : {};
   const foreignActive = probe.hasChuanbanFonts === true
     || probe.hasChuanbanBridge === true

@@ -34,17 +34,22 @@
       layer.setAttribute('data-slot', slot);
     }
     const style = rt.createStyle('ag-vg-style-art');
-    instances.set(rt, { style });
+    instances.set(rt, { style, lastKey: null });
     rt.addCleanup(() => instances.delete(rt));
     update(rt);
   }
 
   function update(rt) {
-    const style = instances.get(rt)?.style;
-    if (!style) return;
-    const theme = rt.themes[rt.state.activeTheme];
-    const next = rt.config.features.fullCanvas ? artCss(theme) : '';
-    if (style.textContent !== next) style.textContent = next;
+    const owned = instances.get(rt);
+    if (!owned) return;
+    const enabled = rt.config.features.fullCanvas;
+    const themeId = rt.state.activeTheme || '';
+    const nextKey = `${enabled ? '1' : '0'}:${themeId}`;
+    if (owned.lastKey === nextKey) return;
+    const theme = rt.themes[themeId];
+    const next = enabled ? artCss(theme) : '';
+    if (owned.style.textContent !== next) owned.style.textContent = next;
+    owned.lastKey = nextKey;
   }
 
   return { mount, update, artCss };

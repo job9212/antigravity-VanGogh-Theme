@@ -13,7 +13,7 @@ import {
 } from '../shared/paths.mjs';
 import { INSTALL_MANIFEST_NAME, OWNER_ID } from './install.mjs';
 
-const REQUIRED_FONTS = ['AnthropicSerif', 'AnthropicMono', 'SarasaUiSC', 'SarasaMonoSlabSC'];
+const REQUIRED_FONTS = ['AnthropicSerif', 'AnthropicMono', 'SarasaUiSC', 'SarasaMonoSlabSC', 'LXGWWenKai'];
 
 function supportsNode(version) {
   const [major, minor] = version.split('.').map(Number);
@@ -38,22 +38,29 @@ function fontDirectories() {
 
 function checkFonts() {
   let checked = false;
-  const names = new Set();
+  const remaining = new Map(REQUIRED_FONTS.map((font) => [font, normalizeFontName(font)]));
+  const foundSet = new Set();
   for (const directory of fontDirectories()) {
+    if (remaining.size === 0) break;
     try {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-        if (entry.isFile()) names.add(normalizeFontName(entry.name));
+        if (!entry.isFile()) continue;
+        const normalized = normalizeFontName(entry.name);
+        for (const [font, needle] of remaining) {
+          if (normalized.includes(needle)) {
+            foundSet.add(font);
+            remaining.delete(font);
+          }
+        }
+        if (remaining.size === 0) break;
       }
       checked = true;
     } catch {
       continue;
     }
   }
-  const found = REQUIRED_FONTS.filter((font) => {
-    const normalized = normalizeFontName(font);
-    return [...names].some((name) => name.includes(normalized));
-  });
-  return { checked, found, missing: REQUIRED_FONTS.filter((font) => !found.includes(font)) };
+  const found = REQUIRED_FONTS.filter((font) => foundSet.has(font));
+  return { checked, found, missing: REQUIRED_FONTS.filter((font) => !foundSet.has(font)) };
 }
 
 function checkOfficialPlugin(pluginDir, stateDir) {

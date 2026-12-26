@@ -557,7 +557,7 @@ test('injection refuses a live foreign DOM before evaluating the bundle', async 
   assert.equal(bundleEvaluated, false);
 });
 
-async function startAttachedDaemon(t, inspection = AutoWebSocket.inspection) {
+async function startAttachedDaemon(t, inspection = {}) {
   const root = temporaryDirectory(t);
   const previousHome = process.env.AG_VG_HOME;
   process.env.AG_VG_HOME = path.join(root, 'home');
@@ -736,4 +736,18 @@ test('daemon starts disabled without discovery and releases its lock on stop', a
   await daemon.stop();
   assert.equal(daemon.getStatus().running, false);
   assert.equal(readDaemonLock({ stateDir }).locked, false);
+});
+
+test('daemon hot-updates config in place without re-sending the full bundle', async (t) => {
+  const { daemon, configPath, socket } = await startAttachedDaemon(t);
+  AutoWebSocket.inspection = {
+    ...AutoWebSocket.inspection,
+    selfStatus: { ownerId: OWNER_ID, mounted: true },
+  };
+  const sentBefore = socket.sent.length;
+  fs.writeFileSync(configPath, JSON.stringify({ ...DEFAULT_RUNTIME_CONFIG, enabled: true, activeTheme: 'wheatfield-cypresses' }));
+  await daemon.tick();
+  const newExpressions = socket.sent.slice(sentBefore).map((data) => JSON.parse(data).params?.expression || '');
+  assert.ok(newExpressions.some((expr) => expr.includes('__ag_vg_runtime?.update')));
+  assert.equal(newExpressions.some((expr) => expr.includes('globalThis.injected = true;')), false);
 });

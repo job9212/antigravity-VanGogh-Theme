@@ -50,24 +50,76 @@ export function buildLauncherPlan({ platform = process.platform, executablePath,
   };
 }
 
+export function resolveDesktopDir({ platform = process.platform, env = process.env } = {}) {
+  const fallback = path.join(env.AG_VG_HOME || os.homedir(), 'Desktop');
+  if (platform !== 'win32' || env.AG_VG_HOME) return fallback;
+  try {
+    const resolved = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', '[Environment]::GetFolderPath("Desktop")'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    ).trim();
+    if (resolved) return path.resolve(resolved);
+  } catch {}
+  return fallback;
+}
+
+function escapeVbsString(value) {
+  return String(value).replace(/"/gu, '""');
+}
+
+export function buildWindowsLauncherVbs({ executablePath, nodePath, cliPath, stateDir }) {
+  const daemonCmd = `"${nodePath}" "${path.resolve(cliPath)}" start-daemon --state-dir "${path.resolve(stateDir)}"`;
+  const appCmd = `"${executablePath}" --remote-debugging-port=0`;
+  const vbs = [
+    'Set sh = CreateObject("WScript.Shell")',
+    'extraArgs = ""',
+    'For Each arg In WScript.Arguments',
+    '  extraArgs = extraArgs & " """ & Replace(arg, """", """""") & """"',
+    'Next',
+    `sh.Run "${escapeVbsString(appCmd)}" & extraArgs, 1, False`,
+    `sh.Run "${escapeVbsString(daemonCmd)}", 0, False`,
+    '',
+  ].join('\r\n');
+  return Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(vbs, 'utf16le')]);
+}
+
 export function createStandaloneShortcut({
   platform = process.platform,
   executablePath,
   userDataDir,
   outputDir,
+  cliPath,
+  stateDir,
+  nodePath = process.execPath,
   dryRun = false,
 } = {}) {
   const plan = buildLauncherPlan({ platform, executablePath, userDataDir });
   if (plan.executablePath === ANTIGRAVITY_EXECUTABLE_PLACEHOLDER || !fs.existsSync(plan.executablePath)) {
     throw new ThemeError('VALIDATION_FAILED', 'Antigravity executable not found; pass --executable <path>');
   }
-  const destDir = path.resolve(outputDir || path.join(os.homedir(), 'Desktop'));
+  const destDir = path.resolve(outputDir || resolveDesktopDir({ platform }));
   const shortcutPath = path.join(destDir, plan.shortcutName);
   if (dryRun) {
     return { dryRun: true, shortcutPath, plan };
   }
   fs.mkdirSync(destDir, { recursive: true });
   if (platform === 'win32') {
+    let targetPath = plan.executablePath;
+    let shortcutArgs = '--remote-debugging-port=0';
+    let launcherScriptPath = null;
+    if (cliPath && stateDir) {
+      fs.mkdirSync(stateDir, { recursive: true });
+      launcherScriptPath = path.join(stateDir, 'launch-vangogh.vbs');
+      fs.writeFileSync(launcherScriptPath, buildWindowsLauncherVbs({
+        executablePath: plan.executablePath,
+        nodePath,
+        cliPath,
+        stateDir,
+      }));
+      targetPath = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'wscript.exe');
+      shortcutArgs = `//B //Nologo "${launcherScriptPath}"`;
+    }
     const script = [
       '$ErrorActionPreference = "Stop"',
       '$ws = New-Object -ComObject WScript.Shell',
@@ -75,6 +127,7 @@ export function createStandaloneShortcut({
       '$sc.TargetPath = $env:AG_VG_SC_TARGET',
       '$sc.Arguments = $env:AG_VG_SC_ARGS',
       '$sc.WorkingDirectory = $env:AG_VG_SC_WORKDIR',
+      '$sc.IconLocation = $env:AG_VG_SC_ICON',
       '$sc.Description = "Launch Antigravity with Van Gogh Canvas CDP loopback support"',
       '$sc.Save()',
     ].join('; ');
@@ -84,20 +137,28 @@ export function createStandaloneShortcut({
       env: {
         ...process.env,
         AG_VG_SC_PATH: shortcutPath,
-        AG_VG_SC_TARGET: plan.executablePath,
-        AG_VG_SC_ARGS: '--remote-debugging-port=0',
+        AG_VG_SC_TARGET: targetPath,
+        AG_VG_SC_ARGS: shortcutArgs,
         AG_VG_SC_WORKDIR: path.dirname(plan.executablePath),
+        AG_VG_SC_ICON: `${plan.executablePath},0`,
       },
     });
+    return { dryRun: false, shortcutPath, launcherScriptPath, plan };
   } else if (platform === 'darwin') {
-    const content = `#!/usr/bin/env bash\nexec ${JSON.stringify(plan.executablePath)} --remote-debugging-port=0 "$@"\n`;
+    const daemonLine = cliPath && stateDir
+      ? `${JSON.stringify(nodePath)} ${JSON.stringify(path.resolve(cliPath))} start-daemon --state-dir ${JSON.stringify(path.resolve(stateDir))} >/dev/null 2>&1 &\n`
+      : '';
+    const content = `#!/usr/bin/env bash\n${daemonLine}exec ${JSON.stringify(plan.executablePath)} --remote-debugging-port=0 "$@"\n`;
     fs.writeFileSync(shortcutPath, content, { mode: 0o755 });
   } else {
+    const execLine = cliPath && stateDir
+      ? `/bin/sh -c '${nodePath.replace(/'/gu, "'\\''")} "${path.resolve(cliPath)}" start-daemon --state-dir "${path.resolve(stateDir)}" >/dev/null 2>&1 & exec "${plan.executablePath}" --remote-debugging-port=0 "$@"' -- %U`
+      : `"${plan.executablePath}" --remote-debugging-port=0`;
     const content = [
       '[Desktop Entry]',
       'Type=Application',
       `Name=${plan.name}`,
-      `Exec="${plan.executablePath}" --remote-debugging-port=0`,
+      `Exec=${execLine}`,
       'Terminal=false',
       'Categories=Development;',
       '',
@@ -134,6 +195,23 @@ export function stopBackgroundDaemon({ stateDir } = {}) {
     } catch (error) {
       if (error?.code !== 'ESRCH') throw error;
     }
+  }
+  // On Windows TerminateProcess bypasses SIGTERM handlers, and stale locks should also be cleaned up
+  if (lock.stale || process.platform === 'win32') {
+    const lockPath = path.join(path.resolve(stateDir), 'daemon.lock');
+    try {
+      const current = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (current?.ownerId === OWNER_ID && current?.pid === lock.pid) {
+        let alive = false;
+        try {
+          process.kill(lock.pid, 0);
+          alive = true;
+        } catch (error) {
+          alive = error?.code === 'EPERM';
+        }
+        if (!alive) fs.unlinkSync(lockPath);
+      }
+    } catch {}
   }
   return { stopped: true, alreadyStopped: false, pid: lock.pid };
 }

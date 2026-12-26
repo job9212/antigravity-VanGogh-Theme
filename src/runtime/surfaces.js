@@ -2,6 +2,48 @@
   const titleBarCache = new WeakMap();
   const titleBarPending = new WeakMap();
   const titleBarModified = new WeakMap();
+  const surfaceState = new WeakMap();
+  const LIGHT_PANEL_RE = /(?:Overview|Artifacts|Subagents|Files|Review|Open File|Branch|Plugins|Background Tasks|Search or enter URL|Changes|概览|产物|文件|子智能体|审查|打开文件|支线提问|插件|后台任务|搜索或输入)/iu;
+
+  function getSurfaceState(rt) {
+    let entry = surfaceState.get(rt);
+    if (!entry) {
+      entry = {
+        structuralDirty: true,
+        lastKey: '',
+        lastMain: null,
+        lastSidebar: null,
+        lastTitlebar: null,
+        lastViewportWidth: 0,
+        panelScope: null,
+        panelObserver: null,
+      };
+      surfaceState.set(rt, entry);
+    }
+    return entry;
+  }
+
+  function ensurePanelScopeObserver(rt) {
+    if (!rt.window.MutationObserver) return;
+    const cache = getSurfaceState(rt);
+    const scope = first(rt, ['[data-side-panel-open]']);
+    if (scope === cache.panelScope) return;
+    if (cache.panelObserver) {
+      try { cache.panelObserver.disconnect(); } catch {}
+      cache.panelObserver = null;
+    }
+    cache.panelScope = scope || null;
+    if (!scope) return;
+    const panelObserver = rt.observe(new rt.window.MutationObserver(rt.guard(() => {
+      rt.scheduleRefresh();
+    })));
+    panelObserver.observe(scope, {
+      attributes: true,
+      attributeFilter: ['data-side-panel-open'],
+      subtree: false,
+    });
+    cache.panelObserver = panelObserver;
+  }
 
   function first(rt, selectors) {
     for (const selector of selectors) {
@@ -13,9 +55,26 @@
 
   function visible(rt, element) {
     if (!element || element.hidden || element.getAttribute('aria-hidden') === 'true') return false;
+    const openScope = element.closest?.('[data-side-panel-open]');
+    if (openScope) {
+      const openVal = openScope.getAttribute('data-side-panel-open');
+      if (openVal === 'false') return false;
+      // When Antigravity flips data-side-panel-open="true", classify on frame 0 even before slide-in begins
+      if (openVal === 'true') {
+        const computed = rt.window.getComputedStyle?.(element);
+        if (computed && (computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse')) return false;
+        return true;
+      }
+    }
     const computed = rt.window.getComputedStyle?.(element);
     if (computed && (computed.display === 'none' || computed.visibility === 'hidden' || computed.visibility === 'collapse')) return false;
     if (typeof element.getClientRects === 'function' && element.getClientRects().length === 0) return false;
+    if (typeof element.getBoundingClientRect === 'function') {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) return false;
+      const vw = rt.window.innerWidth;
+      if (Number.isFinite(vw) && vw > 0 && rect.left >= vw - 2) return false;
+    }
     return true;
   }
 
@@ -37,14 +96,35 @@
     });
     const panel = first(rt, ['[data-side-panel-body]', '[data-right-panel]', '[data-testid="right-panel"]', '.agent-right-panel', '.agy-right-panel']);
     const panelVisible = visible(rt, panel);
-    const panelMode = rt.logic.classifyRightPanel({
-      visible: panelVisible,
-      hasBrowserHole: Boolean(panel && (panel.getAttribute('data-has-browser-hole') === 'true' || first({ ...rt, document: panel }, ['[data-has-browser-hole="true"]', '[data-browser-hole]', '.browser-hole', 'webview']))),
-      hasMonaco: Boolean(panel && panel.querySelector('.monaco-editor, .monaco-diff-editor')),
-      hasXterm: Boolean(panel && panel.querySelector('.xterm')),
-      hasLightMarker: Boolean(panel && first({ ...rt, document: panel }, ['[data-light-panel]', '[data-panel-kind="overview"]', '[data-panel-kind="artifacts"]', '[data-panel-kind="subagents"]', '[data-panel-kind="files"]'])),
-      hasKnownHeader: Boolean(panel && /(?:^|\s)(?:Overview|Artifacts|Subagents|Files|概览|产物|文件|子智能体)(?:\s|$)/u.test(panel.textContent || '')),
-    });
+    let panelMode = 'none';
+    if (panelVisible && panel) {
+      const panelDoc = { ...rt, document: panel };
+      const hasBrowserHole = Boolean(
+        panel.getAttribute('data-has-browser-hole') === 'true'
+        || first(panelDoc, ['[data-has-browser-hole="true"]', '[data-browser-hole]', '.browser-hole', 'webview']),
+      );
+      const hasMonaco = !hasBrowserHole && Boolean(panel.querySelector('.monaco-editor, .monaco-diff-editor'));
+      const hasXterm = !hasBrowserHole && !hasMonaco && Boolean(panel.querySelector('.xterm'));
+      const hasLightMarker = !hasBrowserHole && !hasMonaco && !hasXterm && Boolean(
+        first(panelDoc, ['[data-light-panel]', '[data-panel-kind="overview"]', '[data-panel-kind="artifacts"]', '[data-panel-kind="subagents"]', '[data-panel-kind="files"]', 'input[placeholder*="URL" i]', 'input[placeholder*="搜索"]']),
+      );
+      let hasKnownHeader = false;
+      if (!hasBrowserHole && !hasMonaco && !hasXterm && !hasLightMarker) {
+        const rawText = panel.textContent || '';
+        const sample = rawText.length > 2048 ? rawText.slice(0, 2048) : rawText;
+        hasKnownHeader = LIGHT_PANEL_RE.test(sample);
+      }
+      panelMode = rt.logic.classifyRightPanel({
+        visible: true,
+        hasBrowserHole,
+        hasMonaco,
+        hasXterm,
+        hasLightMarker,
+        hasKnownHeader,
+      });
+    } else {
+      panelMode = rt.logic.classifyRightPanel({ visible: false });
+    }
     const sidePanelRect = panelVisible ? panel.getBoundingClientRect() : null;
     const anchor = first(rt, ['[data-main-content-body]']);
     const mainRect = anchor?.getBoundingClientRect();
@@ -160,13 +240,60 @@
   }
 
   function tagLayoutShells(rt, snapshot) {
+    const cache = getSurfaceState(rt);
     const titlebar = first(rt, ['.agy-titlebar']);
     const main = snapshot?.anchor || first(rt, ['[data-main-content-body]']);
     const sidebarOuter = findOuterSidebar(rt);
+    const key = `${rt.window.innerWidth || 0}x${rt.window.innerHeight || 0}|${snapshot?.view || ''}|${snapshot?.panelMode || ''}`;
+    const sameAnchors = main === cache.lastMain && sidebarOuter === cache.lastSidebar && titlebar === cache.lastTitlebar;
+    if (!cache.structuralDirty && sameAnchors && cache.lastKey === key) return;
+    cache.structuralDirty = false;
+    cache.lastKey = key;
+    cache.lastMain = main;
+    cache.lastSidebar = sidebarOuter;
+    cache.lastTitlebar = titlebar;
+
+    // Batch layout reads before DOM attribute writes to eliminate forced synchronous reflows
+    const transCandidates = [];
+    if (main && typeof main.getBoundingClientRect === 'function') {
+      const mRect = main.getBoundingClientRect();
+      const minWidth = mRect.width * 0.62;
+      const queue = [{ el: main, depth: 0 }];
+      let head = 0;
+      let visited = 0;
+      while (head < queue.length && visited < 160) {
+        const { el, depth } = queue[head];
+        head += 1;
+        visited += 1;
+        const kids = el.children || [];
+        for (let i = 0; i < kids.length; i += 1) {
+          const ch = kids[i];
+          if (isInteractiveLeaf(ch)) continue;
+          if (ch.matches?.('.bg-card, [class*="bg-card"], .agy-user-bubble, pre, code, [data-plugin-theme-wallpaper], [data-ag-vg-pill="1"], [role="tablist"], [role="search"], input, textarea')) continue;
+          const r = typeof ch.getBoundingClientRect === 'function' ? ch.getBoundingClientRect() : null;
+          if (r && r.width >= minWidth && r.height >= 36) {
+            if (ch.getAttribute('data-ag-vg-trans') === '1' || hasOpaqueBackground(rt, ch)) {
+              transCandidates.push(ch);
+            }
+            if (depth < 8) queue.push({ el: ch, depth: depth + 1 });
+          }
+        }
+      }
+    }
+
     tag(rt, sidebarOuter, 'data-ag-vg-sidebar');
     tag(rt, sidebarOuter, 'data-ag-vg-trans');
     tag(rt, titlebar, 'data-ag-vg-shell');
     tag(rt, titlebar, 'data-ag-vg-topctrl');
+    const winControlsReserve = first(rt, ['[data-testid="window-controls-reserve"]']);
+    if (winControlsReserve) {
+      tag(rt, winControlsReserve, 'data-ag-vg-topctrl');
+      if (winControlsReserve.previousElementSibling) {
+        tag(rt, winControlsReserve.previousElementSibling, 'data-ag-vg-topctrl');
+      }
+    }
+    const sidePanelStrip = first(rt, ['[data-side-panel-strip]']);
+    if (sidePanelStrip) tag(rt, sidePanelStrip, 'data-ag-vg-topctrl');
     tag(rt, main, 'data-ag-vg-shell');
     tag(rt, main, 'data-ag-vg-trans');
 
@@ -189,39 +316,70 @@
       }
     }
 
-    if (main && typeof main.getBoundingClientRect === 'function') {
-      const mRect = main.getBoundingClientRect();
-      const queue = [{ el: main, depth: 0 }];
-      let visited = 0;
-      while (queue.length > 0 && visited < 160) {
-        const { el, depth } = queue.shift();
-        visited += 1;
-        const kids = el.children || [];
-        for (let i = 0; i < kids.length; i += 1) {
-          const ch = kids[i];
-          if (isInteractiveLeaf(ch)) continue;
-          if (ch.matches?.('.bg-card, [class*="bg-card"], .agy-user-bubble, pre, code, [data-plugin-theme-wallpaper], [data-ag-vg-pill="1"], [role="tablist"], [role="search"], input, textarea')) continue;
-          const r = typeof ch.getBoundingClientRect === 'function' ? ch.getBoundingClientRect() : null;
-          if (r && r.width >= mRect.width * 0.62 && r.height >= 36) {
-            if (ch.getAttribute('data-ag-vg-trans') === '1' || hasOpaqueBackground(rt, ch)) tag(rt, ch, 'data-ag-vg-trans');
-            if (depth < 8) queue.push({ el: ch, depth: depth + 1 });
-          }
-        }
-      }
+    for (let i = 0; i < transCandidates.length; i += 1) {
+      tag(rt, transCandidates[i], 'data-ag-vg-trans');
     }
 
     const greeting = first(rt, ['[data-testid="home-greeting"]']);
     if (greeting) tag(rt, greeting, 'data-ag-vg-pill');
   }
 
+  function isIgnoredMutationTarget(target) {
+    if (!target || target.nodeType !== 1) return false;
+    if (target.id === 'ag-vg-backdrop' || target.getAttribute?.('data-ag-vg-ui') === '1') return true;
+    return Boolean(target.closest?.('#ag-vg-backdrop, [data-ag-vg-ui="1"], .ProseMirror, [data-lexical-editor="true"], textarea, pre, code'));
+  }
+
+  function shouldProcessMutations(records) {
+    if (!Array.isArray(records) || records.length === 0) return true;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (!rec) return true;
+      if (rec.type === 'attributes') return true;
+      if (!isIgnoredMutationTarget(rec.target)) return true;
+    }
+    return false;
+  }
+
+  function readHostSeedFingerprint(root) {
+    const style = root?.style;
+    if (!style || typeof style.getPropertyValue !== 'function') return '';
+    return `${style.getPropertyValue('--primary')}|${style.getPropertyValue('--link')}|${style.getPropertyValue('--code-foreground')}|${style.getPropertyValue('--sidebar')}|${style.getPropertyValue('--background')}`;
+  }
+
   function mount(rt) {
-    rt.addCleanup(() => restoreTitleBar(rt));
+    const cache = getSurfaceState(rt);
+    cache.structuralDirty = true;
+    rt.addCleanup(() => {
+      restoreTitleBar(rt);
+      surfaceState.delete(rt);
+    });
     tagLayoutShells(rt, null);
     const main = first(rt, ['[data-main-content-body]']);
 
-    const refresh = rt.guard(() => rt.scheduleRefresh());
+    const refresh = rt.guard(() => {
+      cache.structuralDirty = true;
+      rt.scheduleRefresh();
+    });
+    const onResize = rt.guard(() => {
+      const vw = rt.window.innerWidth || 0;
+      const viewportChanged = vw !== cache.lastViewportWidth;
+      if (viewportChanged) cache.lastViewportWidth = vw;
+      // During the 500ms light sidebar slide animation, main resizes at 60fps: skip redundant BFS & root writes
+      if (!viewportChanged && rt.state.rightMode === 'light') return;
+      if (!viewportChanged && rt.state.rightMode === 'none') {
+        const openScope = first(rt, ['[data-side-panel-open="true"]']);
+        if (!openScope) return;
+      }
+      rt.scheduleRefresh();
+    });
+    const onMutations = rt.guard((records) => {
+      if (!shouldProcessMutations(records)) return;
+      cache.structuralDirty = true;
+      rt.scheduleRefresh();
+    });
     rt.listen(rt.window, 'popstate', refresh);
-    rt.listen(rt.window, 'resize', refresh);
+    rt.listen(rt.window, 'resize', onResize);
     rt.listen(rt.document, 'visibilitychange', refresh);
     if (rt.window.history) {
       for (const method of ['pushState', 'replaceState']) {
@@ -239,33 +397,55 @@
       }
     }
     if (rt.window.MutationObserver) {
-      const observer = rt.observe(new rt.window.MutationObserver(refresh));
+      const observer = rt.observe(new rt.window.MutationObserver(onMutations));
       observer.observe(rt.document.documentElement, {
         attributes: true,
         attributeFilter: ['class', 'data-theme', 'data-ag-page-type', 'data-ag-theme-mode', 'data-has-browser-hole', 'data-ag-preset'],
         childList: true,
         subtree: true,
       });
+      // Lightweight root-only style observer for instant (<16ms) host theme preset switching
+      let lastSeedFingerprint = readHostSeedFingerprint(rt.document.documentElement);
+      const styleObserver = rt.observe(new rt.window.MutationObserver(rt.guard(() => {
+        const nextSeed = readHostSeedFingerprint(rt.document.documentElement);
+        if (nextSeed === lastSeedFingerprint) return;
+        lastSeedFingerprint = nextSeed;
+        rt.scheduleRefresh();
+      })));
+      styleObserver.observe(rt.document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style'],
+        subtree: false,
+      });
+      ensurePanelScopeObserver(rt);
     }
     if (rt.window.ResizeObserver) {
-      const observer = rt.observe(new rt.window.ResizeObserver(refresh));
+      const observer = rt.observe(new rt.window.ResizeObserver(onResize));
       if (main) observer.observe(main);
       observer.observe(rt.document.body);
     }
     const heartbeat = () => {
       if (!rt.isCurrent()) return;
       if (rt.document.visibilityState !== 'hidden') rt.refresh();
-      rt.setTimer(heartbeat, 1200);
+      rt.setTimer(heartbeat, 4000);
     };
-    rt.setTimer(heartbeat, 1200);
+    rt.setTimer(heartbeat, 4000);
   }
 
   function update(rt, snapshot) {
+    ensurePanelScopeObserver(rt);
     tagLayoutShells(rt, snapshot);
     const panel = snapshot.panel;
     if (!panel) return;
     tag(rt, panel, 'data-ag-vg-sp-clean');
-    tag(rt, panel, 'data-ag-vg-sp-trans', snapshot.panelMode === 'light' ? '1' : null);
+    if (snapshot.panelMode === 'light') {
+      tag(rt, panel, 'data-ag-vg-sp-trans', '1');
+      tag(rt, panel, 'data-ag-vg-sp-dense', null);
+    } else if (snapshot.panelMode === 'dense' || snapshot.panelMode === 'unknown') {
+      tag(rt, panel, 'data-ag-vg-sp-trans', null);
+      tag(rt, panel, 'data-ag-vg-sp-dense', '1');
+    }
+    // When panelMode === 'none' (closing/sliding out), preserve sp-trans / sp-dense so light panels never flash solid!
   }
 
   return { mount, update, detect, syncTitleBar };

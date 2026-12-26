@@ -8,7 +8,7 @@
     "chat": {
       "asset": "official-chat.svg",
       "rendering": "auto",
-      "opacity": 0.96
+      "opacity": 1
     }
   },
   "canvas": {

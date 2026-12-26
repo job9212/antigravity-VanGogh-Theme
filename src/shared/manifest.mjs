@@ -52,15 +52,15 @@ export function verifyBuildManifest(distDir, expectedFiles = undefined) {
   if (manifest.schemaVersion !== 1 || !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
     throw new ThemeError('VALIDATION_FAILED', 'Build manifest has an invalid schema');
   }
-  const actualFiles = expectedFiles ? new Set(expectedFiles) : listFiles(distDir);
+  const preloaded = expectedFiles instanceof Map ? expectedFiles : null;
+  const actualFiles = preloaded ? new Set(preloaded.keys()) : (expectedFiles ? new Set(expectedFiles) : listFiles(distDir));
   actualFiles.delete('manifest.json');
   const declaredFiles = new Set(Object.keys(manifest.files));
   if (actualFiles.size !== declaredFiles.size || [...actualFiles].some((name) => !declaredFiles.has(name))) {
     throw new ThemeError('VALIDATION_FAILED', 'Build manifest file list does not match dist contents');
   }
   for (const [relPath, expected] of Object.entries(manifest.files)) {
-    const absolute = path.join(distDir, ...relPath.split('/'));
-    const bytes = fs.readFileSync(absolute);
+    const bytes = preloaded?.get(relPath) ?? fs.readFileSync(path.join(distDir, ...relPath.split('/')));
     if (bytes.byteLength !== expected.bytes || sha256Buffer(bytes) !== expected.sha256) {
       throw new ThemeError('VALIDATION_FAILED', `Build hash mismatch for ${relPath}`);
     }

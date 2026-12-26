@@ -360,8 +360,8 @@ export async function inspectTarget(client) {
   return client.evaluate(INSPECTION_EXPRESSION);
 }
 
-export async function injectOnce(client, { bundleSource, config, homeDir, chuanbanDir }) {
-  const inspection = await inspectTarget(client);
+export async function injectOnce(client, { bundleSource, config, homeDir, chuanbanDir, inspection: precomputedInspection }) {
+  const inspection = precomputedInspection ?? await inspectTarget(client);
   assertNoExternalConflict({
     homeDir,
     chuanbanDir,
@@ -376,7 +376,13 @@ export async function injectOnce(client, { bundleSource, config, homeDir, chuanb
   }
   const serializedConfig = JSON.stringify(config);
   const expression = `(() => {
-  try { window.localStorage.setItem('ag_vg_runtime_prefs', ${JSON.stringify(serializedConfig)}); } catch {}
+  try {
+    let prev = {};
+    try { prev = JSON.parse(window.localStorage.getItem('ag_vg_runtime_prefs') || '{}') || {}; } catch {}
+    const next = ${serializedConfig};
+    const merged = prev.proseFont && !next.proseFont ? { ...next, proseFont: prev.proseFont } : next;
+    window.localStorage.setItem('ag_vg_runtime_prefs', JSON.stringify(merged));
+  } catch {}
   ${bundleSource}
   return window.__ag_vg_runtime?.getStatus?.() ?? null;
 })()`;
@@ -385,6 +391,22 @@ export async function injectOnce(client, { bundleSource, config, homeDir, chuanb
     throw new ThemeError('INSTALL_FAILED', 'Runtime injection did not reach a mounted state', { status });
   }
   return status;
+}
+
+export async function updateConfigOnce(client, config) {
+  const serializedConfig = JSON.stringify(config);
+  const expression = `(() => {
+  let prev = {};
+  try { prev = JSON.parse(window.localStorage.getItem('ag_vg_runtime_prefs') || '{}') || {}; } catch {}
+  const base = ${serializedConfig};
+  const next = prev.proseFont && !base.proseFont ? { ...base, proseFont: prev.proseFont } : base;
+  try { window.localStorage.setItem('ag_vg_runtime_prefs', JSON.stringify(next)); } catch {}
+  if (typeof window.__ag_vg_runtime?.update === 'function') {
+    return window.__ag_vg_runtime.update(next);
+  }
+  return null;
+})()`;
+  return client.evaluate(expression);
 }
 
 export async function teardownTarget(client) {

@@ -8,6 +8,14 @@ import { loadTheme as loadThemeData, validateTheme as validateThemeData, resolve
 const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#315C50"/><path d="M12 45 30 12l7 20 15-8-16 28-7-19z" fill="#F5F1E8"/></svg>\n';
 const MODULE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const SAFE_OUTPUT_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u;
+const PACKAGE_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.3.0';
+  } catch {
+    return '0.3.0';
+  }
+})();
 
 function compareText(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -77,7 +85,7 @@ export function compileOfficialPlugin(validatedThemes, pluginMeta = {}) {
   const metadata = {
     name: 'antigravity-vangogh-theme',
     displayName: 'Van Gogh · Masterpieces',
-    version: pluginMeta.version || '0.2.0',
+    version: pluginMeta.version || PACKAGE_VERSION,
     description: pluginMeta.description || 'Van Gogh masterpieces as full-viewport Antigravity themes.',
     logo: 'assets/logo.svg',
   };
@@ -135,6 +143,7 @@ export function compileRuntimeBundle(runtimeSources, validatedThemes) {
   const chunks = [
     '(() => {\n',
     '  "use strict";\n',
+    `  const version = ${JSON.stringify(PACKAGE_VERSION)};\n`,
     `  const themes = ${JSON.stringify(themes)};\n`,
     '  const factories = Object.create(null);\n',
   ];
@@ -142,7 +151,7 @@ export function compileRuntimeBundle(runtimeSources, validatedThemes) {
   chunks.push(
     '  const modules = Object.create(null);\n',
     '  const logic = Object.create(null);\n',
-    '  const context = { themes, modules, logic };\n',
+    '  const context = { version, themes, modules, logic };\n',
   );
   for (const entry of factories.filter((item) => item.kind === 'logic')) {
     chunks.push(`  Object.assign(logic, factories[${JSON.stringify(entry.name)}]({ themes }));\n`);
@@ -206,8 +215,24 @@ function swapDirectory(stagingDir, distDir) {
   let movedOld = false;
   try {
     if (fs.existsSync(distDir)) {
-      fs.renameSync(distDir, backup);
-      movedOld = true;
+      try {
+        fs.renameSync(distDir, backup);
+        movedOld = true;
+      } catch (renameError) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(renameError?.code)) throw renameError;
+        // Fallback for Windows watchers holding handles on dist/
+        const stagedFiles = readDistFiles(stagingDir);
+        const existingFiles = readDistFiles(distDir);
+        for (const [relPath, bytes] of stagedFiles) {
+          const dest = path.join(distDir, ...relPath.split('/'));
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, bytes);
+        }
+        for (const relPath of existingFiles.keys()) {
+          if (!stagedFiles.has(relPath)) fs.rmSync(path.join(distDir, ...relPath.split('/')), { force: true });
+        }
+        return;
+      }
     }
     fs.renameSync(stagingDir, distDir);
     if (movedOld) fs.rmSync(backup, { recursive: true, force: true });
@@ -306,7 +331,7 @@ export function assertPrivacyClean(relPath, bytes) {
 /** @param {string} distDir @returns {true} */
 export function verifyBuild(distDir) {
   const files = readDistFiles(path.resolve(distDir));
-  verifyBuildManifest(distDir, files.keys());
+  verifyBuildManifest(distDir, files);
   for (const [relPath, bytes] of files) {
     if (relPath.startsWith('plugin/') && relPath.endsWith('.json') && bytes.byteLength > 65536) {
       throw new ThemeError('VALIDATION_FAILED', `Generated plugin JSON exceeds 65536 bytes: ${relPath}`);
