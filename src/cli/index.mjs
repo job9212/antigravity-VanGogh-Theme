@@ -21,16 +21,16 @@ function usage() {
     'Commands:',
     '  build                                     Build deterministic official plugin and runtime bundle into dist/',
     '  verify                                    Verify dist/ manifest hashes, size limits, and privacy rules',
-    '  install [--dry-run] [--with-runtime]      Transactionally install official plugin (runtime opt-in)',
-    '  uninstall [--dry-run] [--force]           Roll back owned files using install-manifest.json',
+    '  install [--dry-run] [--with-runtime] [--skip-fonts]  Transactionally install official plugin (runtime opt-in; auto-fetches missing open-source fonts with --with-runtime)',
+    '  uninstall [--dry-run] [--force]           Roll back owned files using install-manifest.json and restore desktop shortcut',
     '  status [--json]                           Read-only status summary',
     '  doctor [--json]                           Read-only environment, font, conflict, and CDP diagnostics',
     '  inject [--once] [--teardown]              Attach via loopback CDP for one-shot inject or teardown',
     '  daemon                                    Run loopback CDP hot-reload daemon in foreground',
     '  start-daemon                              Start detached background daemon (requires enabled runtime)',
     '  stop-daemon                               Stop the background daemon cleanly',
-    '  create-shortcut [--dry-run] [--executable <path>]  Create isolated Van Gogh desktop shortcut (--remote-debugging-port=0)',
-    '  install-fonts --from <dir-or-zip> [--dry-run]      Install and register local .ttf/.otf/.zip fonts for this user',
+    '  create-shortcut [--dry-run] [--standalone] [--executable <path>]  Merge Van Gogh CDP launcher into Antigravity desktop shortcut',
+    '  install-fonts [--from <dir-or-archive>] [--dry-run] [--force]     Auto-download open-source fonts or install local .ttf/.otf/.zip/.7z fonts',
     '  relaunch [--allow-self-relaunch] [--executable <path>]  Validate guard and print launcher plan',
   ].join('\n');
 }
@@ -39,6 +39,8 @@ function parseFlags(argv) {
   const flags = {
     dryRun: false,
     withRuntime: false,
+    skipFonts: false,
+    standalone: false,
     force: false,
     json: false,
     once: false,
@@ -54,6 +56,8 @@ function parseFlags(argv) {
     const token = argv[i];
     if (token === '--dry-run') flags.dryRun = true;
     else if (token === '--with-runtime') flags.withRuntime = true;
+    else if (token === '--skip-fonts') flags.skipFonts = true;
+    else if (token === '--standalone') flags.standalone = true;
     else if (token === '--force') flags.force = true;
     else if (token === '--json') flags.json = true;
     else if (token === '--once') flags.once = true;
@@ -209,14 +213,32 @@ async function run(command, rawFlags) {
       withRuntime: flags.withRuntime,
       dryRun: flags.dryRun,
     });
+    let fontResult = null;
+    if (flags.withRuntime && !flags.dryRun && !flags.skipFonts) {
+      try {
+        const { downloadAndInstallOpenSourceFonts } = await import('./fonts.mjs');
+        fontResult = await downloadAndInstallOpenSourceFonts({
+          onProgress: (msg) => {
+            if (!flags.json) process.stdout.write(`${msg}\n`);
+          },
+        });
+      } catch (fontErr) {
+        fontResult = { error: fontErr.message };
+      }
+    }
     if (flags.json) {
-      writeJson(result, [rootDir, defaultPluginParentDir(flags), defaultStateDir(flags)]);
+      writeJson({ ...result, ...(fontResult ? { fonts: fontResult } : {}) }, [rootDir, defaultPluginParentDir(flags), defaultStateDir(flags)]);
     } else if (flags.dryRun) {
       process.stdout.write(`Dry-run: ${result.actions.length} planned action(s) (no files modified).\n`);
     } else {
       process.stdout.write(
         `Installed official theme plugin (${result.actions.length} action(s), runtime=${result.runtimeEnabled ? 'enabled' : 'disabled'}).\n`,
       );
+      if (fontResult?.installedCount > 0) {
+        process.stdout.write(`Auto-installed ${fontResult.installedCount} open-source font file(s). Reopen Antigravity to apply.\n`);
+      } else if (fontResult?.error) {
+        process.stdout.write(`Warning: automatic open-source font download skipped (${fontResult.error}). Run "install-fonts" later when online.\n`);
+      }
     }
     return;
   }
@@ -332,20 +354,37 @@ async function run(command, rawFlags) {
       outputDir: flags.outDir,
       cliPath: fileURLToPath(import.meta.url),
       stateDir: defaultStateDir(flags),
+      standalone: flags.standalone,
       dryRun: flags.dryRun,
     });
     if (flags.json) writeJson(res, [rootDir, defaultStateDir(flags)]);
-    else if (res.dryRun) process.stdout.write(`Dry-run: would create standalone shortcut "${res.plan.shortcutName}".\n`);
+    else if (res.dryRun) process.stdout.write(`Dry-run: would ${res.merged ? 'update' : 'create'} shortcut "${res.plan.shortcutName}".\n`);
+    else if (res.merged) process.stdout.write(`Merged Van Gogh launcher into desktop shortcut "${res.plan.shortcutName}" (backup saved for uninstall).\n`);
     else process.stdout.write(`Created standalone shortcut "${res.plan.shortcutName}" (official shortcuts untouched).\n`);
     return;
   }
 
   if (command === 'install-fonts') {
-    const { installFontsFromPath } = await import('./fonts.mjs');
-    const res = installFontsFromPath({ fromPath: flags.from, dryRun: flags.dryRun });
+    if (flags.from) {
+      const { installFontsFromPath } = await import('./fonts.mjs');
+      const res = installFontsFromPath({ fromPath: flags.from, dryRun: flags.dryRun });
+      if (flags.json) writeJson(res, [rootDir]);
+      else if (res.dryRun) process.stdout.write(`Dry-run: found ${res.plannedCount} font file(s) and ${res.zipCount} archive(s).\n`);
+      else process.stdout.write(`Installed and registered ${res.installedCount} font file(s). Reopen Antigravity to apply.\n`);
+      return;
+    }
+    const { downloadAndInstallOpenSourceFonts } = await import('./fonts.mjs');
+    const res = await downloadAndInstallOpenSourceFonts({
+      dryRun: flags.dryRun,
+      force: flags.force,
+      onProgress: (msg) => {
+        if (!flags.json) process.stdout.write(`${msg}\n`);
+      },
+    });
     if (flags.json) writeJson(res, [rootDir]);
-    else if (res.dryRun) process.stdout.write(`Dry-run: found ${res.plannedCount} font file(s) and ${res.zipCount} archive(s).\n`);
-    else process.stdout.write(`Installed and registered ${res.installedCount} font file(s). Reopen Antigravity to apply.\n`);
+    else if (res.alreadyInstalled) process.stdout.write('All open-source fonts (LXGWWenKai, SarasaUiSC, SarasaMonoSlabSC) are already installed.\n');
+    else if (res.dryRun) process.stdout.write(`Dry-run: would download and install missing open-source font(s): ${res.toDownload.join(', ')}.\n`);
+    else process.stdout.write(`Downloaded, installed, and registered ${res.installedCount} open-source font file(s). Reopen Antigravity to apply.\n`);
     return;
   }
 

@@ -5,6 +5,7 @@ import { ThemeError } from '../shared/errors.mjs';
 import { canonicalJsonStringify, sha256File } from '../shared/manifest.mjs';
 import { assertPathInsideRoot, isSubpathSafe } from '../shared/paths.mjs';
 import { INSTALL_MANIFEST_NAME, OWNER_ID } from './install.mjs';
+import { restoreDesktopShortcut } from './launcher.mjs';
 
 function readInstallManifest(manifestPath) {
   try {
@@ -141,6 +142,7 @@ export async function uninstallTheme({ pluginDir, stateDir, dryRun = false, forc
   removeEmptyOwnedDirectories(pluginTargetDir, manifest.files);
 
   if (configExists && config.enabled) saveRuntimeConfig({ ...config, enabled: false }, configPath);
+  restoreDesktopShortcut({ stateDir: resolvedStateDir });
   fs.rmSync(path.join(resolvedStateDir, 'launch-vangogh.vbs'), { force: true });
   let warning;
   if (toPreserve.length === 0) {

@@ -79,20 +79,20 @@ node src/cli/index.mjs install
 
 > **注意**：仅执行方式一（`install`）只会启用 Antigravity 官方静态壁纸（左侧栏和顶栏不透明、不包含自定义字体）。要获得预览图中的**全客户端透明底层画布 + 三层字体 + 单层石青输入框**，请按下面 4 步启用 Layer 2 运行时：
 
-1. **构建并启用运行时配置**（若本机正在运行 `chuanban-antigravity-theme-patch`，冲突检测会自动以退出码 `5` 安全拒绝，不会改动船板配置）：
+1. **构建并启用运行时配置**（会自动从官方 GitHub Releases 拉取并注册缺失的开源字体 `LXGWWenKaiScreen`、`SarasaUiSC`、`SarasaMonoSlabSC`，无需手动下载；若本机正在运行 `chuanban-antigravity-theme-patch`，冲突检测会自动以退出码 `5` 安全拒绝，不会改动船板配置）：
 
    ```sh
    npm run build
    node src/cli/index.mjs install --with-runtime
    ```
 
-2. **创建独立的 Van Gogh 启动快捷方式**（桌面会生成 `Antigravity - Van Gogh Theme.lnk` / 启动脚本，携带 `--remote-debugging-port=0`，**不修改官方原快捷方式**）：
+2. **将启动器合并进桌面原有 `Antigravity` 图标**（不生成第二个桌面图标，自动备份原快捷方式并在 `uninstall` 时还原；如需独立图标可加 `--standalone`）：
 
    ```sh
    node src/cli/index.mjs create-shortcut
    ```
 
-3. **启动后台热重载守护进程**（无黑框驻留后台；之后关闭并双击桌面 `Antigravity - Van Gogh Theme` 快捷方式打开客户端即可自动生效）：
+3. **启动后台热重载守护进程**（之后直接关闭并双击桌面原有 `Antigravity` 图标即可自动携带 `--remote-debugging-port=0` 并拉起后台守护进程）：
 
    ```sh
    node src/cli/index.mjs start-daemon
@@ -102,16 +102,15 @@ node src/cli/index.mjs install
    node src/cli/index.mjs inject --once
    ```
 
-4. **（新电脑必看）安装并注册三层字体**：
-   - 运行 `node src/cli/index.mjs doctor` 查看 `Fonts:` 是否有缺失；
-   - 将以下五组字体 `.ttf` 或 `.zip` 放入同一目录，执行一键安装与系统注册（Windows 自动写 UTF-16 注册表并刷新字体缓存，无需手动解压 `.zip`）：
-     - 西文人文衬线与等宽：你合法获取的 `AnthropicSerif-*.ttf`、`AnthropicMono-*.ttf`；
-     - 默认中文人文楷体：开源 **霞鹜文楷屏幕阅读版**（[LXGW WenKai Screen Releases](https://github.com/lxgw/LxgwWenKai-Screen/releases) 中的 `LXGWWenKaiScreen.ttf` / `LXGWWenKai-Regular.ttf` / `LXGWWenKai-Medium.ttf`）；
-     - 开源更纱黑体拆分版（[Sarasa Gothic Releases](https://github.com/be5invis/Sarasa-Gothic/releases) 中的 `SarasaUiSC` / `SarasaMonoSlabSC`）。
-
-   ```sh
-   node src/cli/index.mjs install-fonts --from "<你的字体目录或.zip路径>"
-   ```
+4. **（可选）手动补装开源字体或安装本地专有字体**：
+   - `install --with-runtime` 已自动补装开源字体（霞鹜文楷屏幕阅读版 + 更纱黑体）；如需单独执行自动下载：
+     ```sh
+     node src/cli/index.mjs install-fonts
+     ```
+   - 如你有合法获取的 `AnthropicSerif-*.ttf`、`AnthropicMono-*.ttf`（仓库不捆绑第三方专有字体），放入任意目录后运行一键安装与注册（支持 `.ttf` / `.otf` / `.zip` / `.7z`）：
+     ```sh
+     node src/cli/index.mjs install-fonts --from "<你的字体目录或压缩包路径>"
+     ```
 
    安装完成后重开一次 Antigravity 即可生效。
 
@@ -137,16 +136,16 @@ node src/cli/index.mjs install
 | :--- | :--- |
 | `node src/cli/index.mjs build` | 离线确定性构建 `dist/plugin/`、`dist/bundle.js` 与 `dist/manifest.json` |
 | `node src/cli/index.mjs verify` | 校验 `dist/` 哈希完整性、官方字节上限与隐私脱敏规则 |
-| `node src/cli/index.mjs install [--dry-run] [--with-runtime]` | 事务化安装官方主题插件（加 `--with-runtime` 显式启用增强层） |
-| `node src/cli/index.mjs uninstall [--dry-run] [--force]` | 基于 `install-manifest.json` 安全回滚卸载（防 junction 越界） |
+| `node src/cli/index.mjs install [--dry-run] [--with-runtime] [--skip-fonts]` | 事务化安装官方主题插件（加 `--with-runtime` 启用增强层并自动补装缺失开源字体） |
+| `node src/cli/index.mjs uninstall [--dry-run] [--force]` | 基于 `install-manifest.json` 安全回滚卸载并自动还原原桌面快捷方式 |
 | `node src/cli/index.mjs doctor [--json]` | 只读环境诊断（Node 版本、本地字体、冲突状态、守护与 CDP 连通性） |
 | `node src/cli/index.mjs status [--json]` | 机器可读的只读状态摘要 |
 | `node src/cli/index.mjs inject [--once] [--teardown]` | 向已验证的本地回环工作台执行单次注入或无痕卸载 |
 | `node src/cli/index.mjs daemon` | 在前台启动本机回环 CDP 热重载守护进程（检测到外部冲突自动 teardown 并退出） |
 | `node src/cli/index.mjs start-daemon` | 在后台静默启动守护进程（自动等待客户端打开与重开） |
 | `node src/cli/index.mjs stop-daemon` | 安全停止本项目的后台守护进程 |
-| `node src/cli/index.mjs create-shortcut [--dry-run]` | 在桌面生成独立的 `Antigravity - Van Gogh Theme` 快捷方式（`--remote-debugging-port=0`） |
-| `node src/cli/index.mjs install-fonts --from <目录或zip>` | 一键解压、安装并注册本机字体（Windows 自动写入 UTF-16 字体注册表） |
+| `node src/cli/index.mjs create-shortcut [--dry-run] [--standalone]` | 将启动器合并进桌面原有 `Antigravity` 快捷方式（自动备份，卸载还原） |
+| `node src/cli/index.mjs install-fonts [--from <目录或压缩包>]` | 无 `--from` 时自动下载开源字体；指定 `--from` 时解压并注册本地字体（支持 `.ttf`/`.otf`/`.zip`/`.7z`） |
 | `node src/cli/index.mjs relaunch [--allow-self-relaunch]` | 检查活跃会话防自断守卫并输出隔离启动参数计划 |
 
 统一退出码：`0` 成功 · `1` 未预期错误 · `2` 参数错误 · `3` 校验失败 · `4` 环境不支持 · `5` 外部补丁冲突 · `6` 所有权不匹配 · `7` 安装/回滚失败 · `8` 超时。

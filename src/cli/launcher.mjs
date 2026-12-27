@@ -33,20 +33,21 @@ export function checkSafeRelaunch({ env = process.env, allowSelfRelaunch = false
   return { safe: true, activeSession };
 }
 
-export function buildLauncherPlan({ platform = process.platform, executablePath, userDataDir } = {}) {
+export function buildLauncherPlan({ platform = process.platform, executablePath, userDataDir, standalone = false } = {}) {
   if (typeof executablePath !== 'string' || !executablePath.trim()
     || typeof userDataDir !== 'string' || !userDataDir.trim()) {
     throw new ThemeError('INVALID_ARGS', 'buildLauncherPlan requires executablePath and userDataDir');
   }
   const suffix = platform === 'win32' ? '.lnk' : platform === 'darwin' ? '.command' : '.desktop';
+  const name = standalone ? 'Antigravity - Van Gogh Theme' : 'Antigravity';
   return {
-    name: 'Antigravity - Van Gogh Theme',
+    name,
     platform,
     executablePath,
     userDataDir,
     args: [`--user-data-dir=${userDataDir}`, '--remote-debugging-port=0'],
-    shortcutName: `Antigravity - Van Gogh Theme${suffix}`,
-    mutatesOfficialShortcut: false,
+    shortcutName: `${name}${suffix}`,
+    mutatesOfficialShortcut: !standalone,
   };
 }
 
@@ -84,6 +85,74 @@ export function buildWindowsLauncherVbs({ executablePath, nodePath, cliPath, sta
   return Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(vbs, 'utf16le')]);
 }
 
+export const SHORTCUT_BACKUP_NAME = 'shortcut-backup.json';
+
+function readWindowsShortcut(shortcutPath) {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$ws = New-Object -ComObject WScript.Shell',
+    '$sc = $ws.CreateShortcut($env:AG_VG_SC_PATH)',
+    '[pscustomobject]@{ targetPath = $sc.TargetPath; arguments = $sc.Arguments; workingDirectory = $sc.WorkingDirectory; iconLocation = $sc.IconLocation; description = $sc.Description } | ConvertTo-Json -Compress',
+  ].join('; ');
+  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: { ...process.env, AG_VG_SC_PATH: shortcutPath },
+  }).trim();
+  return JSON.parse(raw);
+}
+
+function writeWindowsShortcut({ shortcutPath, targetPath, argumentsText, workingDirectory, iconLocation, description }) {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$ws = New-Object -ComObject WScript.Shell',
+    '$sc = $ws.CreateShortcut($env:AG_VG_SC_PATH)',
+    '$sc.TargetPath = $env:AG_VG_SC_TARGET',
+    '$sc.Arguments = $env:AG_VG_SC_ARGS',
+    '$sc.WorkingDirectory = $env:AG_VG_SC_WORKDIR',
+    '$sc.IconLocation = $env:AG_VG_SC_ICON',
+    '$sc.Description = $env:AG_VG_SC_DESC',
+    '$sc.Save()',
+  ].join('; ');
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'pipe',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      AG_VG_SC_PATH: shortcutPath,
+      AG_VG_SC_TARGET: targetPath || '',
+      AG_VG_SC_ARGS: argumentsText || '',
+      AG_VG_SC_WORKDIR: workingDirectory || '',
+      AG_VG_SC_ICON: iconLocation || '',
+      AG_VG_SC_DESC: description || '',
+    },
+  });
+}
+
+export function restoreDesktopShortcut({ stateDir, platform = process.platform } = {}) {
+  if (!stateDir || platform !== 'win32') return { restored: false };
+  const backupPath = path.join(path.resolve(stateDir), SHORTCUT_BACKUP_NAME);
+  if (!fs.existsSync(backupPath)) return { restored: false };
+  try {
+    const backup = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+    if (backup && typeof backup.shortcutPath === 'string' && typeof backup.targetPath === 'string') {
+      writeWindowsShortcut({
+        shortcutPath: backup.shortcutPath,
+        targetPath: backup.targetPath,
+        argumentsText: backup.arguments || '',
+        workingDirectory: backup.workingDirectory || '',
+        iconLocation: backup.iconLocation || '',
+        description: backup.description || '',
+      });
+    }
+    fs.rmSync(backupPath, { force: true });
+    return { restored: true, shortcutPath: backup?.shortcutPath };
+  } catch {
+    return { restored: false };
+  }
+}
+
 export function createStandaloneShortcut({
   platform = process.platform,
   executablePath,
@@ -92,16 +161,17 @@ export function createStandaloneShortcut({
   cliPath,
   stateDir,
   nodePath = process.execPath,
+  standalone = false,
   dryRun = false,
 } = {}) {
-  const plan = buildLauncherPlan({ platform, executablePath, userDataDir });
+  const plan = buildLauncherPlan({ platform, executablePath, userDataDir, standalone });
   if (plan.executablePath === ANTIGRAVITY_EXECUTABLE_PLACEHOLDER || !fs.existsSync(plan.executablePath)) {
     throw new ThemeError('VALIDATION_FAILED', 'Antigravity executable not found; pass --executable <path>');
   }
   const destDir = path.resolve(outputDir || resolveDesktopDir({ platform }));
   const shortcutPath = path.join(destDir, plan.shortcutName);
   if (dryRun) {
-    return { dryRun: true, shortcutPath, plan };
+    return { dryRun: true, shortcutPath, merged: !standalone, plan };
   }
   fs.mkdirSync(destDir, { recursive: true });
   if (platform === 'win32') {
@@ -120,30 +190,33 @@ export function createStandaloneShortcut({
       targetPath = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'wscript.exe');
       shortcutArgs = `//B //Nologo "${launcherScriptPath}"`;
     }
-    const script = [
-      '$ErrorActionPreference = "Stop"',
-      '$ws = New-Object -ComObject WScript.Shell',
-      '$sc = $ws.CreateShortcut($env:AG_VG_SC_PATH)',
-      '$sc.TargetPath = $env:AG_VG_SC_TARGET',
-      '$sc.Arguments = $env:AG_VG_SC_ARGS',
-      '$sc.WorkingDirectory = $env:AG_VG_SC_WORKDIR',
-      '$sc.IconLocation = $env:AG_VG_SC_ICON',
-      '$sc.Description = "Launch Antigravity with Van Gogh Canvas CDP loopback support"',
-      '$sc.Save()',
-    ].join('; ');
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      stdio: 'pipe',
-      windowsHide: true,
-      env: {
-        ...process.env,
-        AG_VG_SC_PATH: shortcutPath,
-        AG_VG_SC_TARGET: targetPath,
-        AG_VG_SC_ARGS: shortcutArgs,
-        AG_VG_SC_WORKDIR: path.dirname(plan.executablePath),
-        AG_VG_SC_ICON: `${plan.executablePath},0`,
-      },
+    if (!standalone && stateDir && fs.existsSync(shortcutPath)) {
+      const backupPath = path.join(path.resolve(stateDir), SHORTCUT_BACKUP_NAME);
+      if (!fs.existsSync(backupPath)) {
+        try {
+          const existing = readWindowsShortcut(shortcutPath);
+          if (!String(existing.arguments || '').toLowerCase().includes('launch-vangogh.vbs')) {
+            fs.mkdirSync(stateDir, { recursive: true });
+            fs.writeFileSync(backupPath, `${JSON.stringify({ shortcutPath, ...existing }, null, 2)}\n`, 'utf8');
+          }
+        } catch {}
+      }
+    }
+    writeWindowsShortcut({
+      shortcutPath,
+      targetPath,
+      argumentsText: shortcutArgs,
+      workingDirectory: path.dirname(plan.executablePath),
+      iconLocation: `${plan.executablePath},0`,
+      description: 'Launch Antigravity with Van Gogh Canvas CDP loopback support',
     });
-    return { dryRun: false, shortcutPath, launcherScriptPath, plan };
+    if (!standalone) {
+      const legacyDuplicate = path.join(destDir, 'Antigravity - Van Gogh Theme.lnk');
+      if (path.resolve(legacyDuplicate) !== path.resolve(shortcutPath)) {
+        fs.rmSync(legacyDuplicate, { force: true });
+      }
+    }
+    return { dryRun: false, shortcutPath, launcherScriptPath, merged: !standalone, plan };
   } else if (platform === 'darwin') {
     const daemonLine = cliPath && stateDir
       ? `${JSON.stringify(nodePath)} ${JSON.stringify(path.resolve(cliPath))} start-daemon --state-dir ${JSON.stringify(path.resolve(stateDir))} >/dev/null 2>&1 &\n`

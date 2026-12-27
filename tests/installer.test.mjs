@@ -479,17 +479,26 @@ test('safe relaunch blocks active agent sessions and launcher plans use an isola
     env: { ANTIGRAVITY_CSRF_TOKEN: 'secret' },
     allowSelfRelaunch: true,
   }));
-  const plan = buildLauncherPlan({
+  const mergedPlan = buildLauncherPlan({
     platform: 'win32',
     executablePath: 'C:\\Tools\\Antigravity.exe',
     userDataDir: 'C:\\Tools\\VanGoghProfile',
   });
-  assert.equal(plan.mutatesOfficialShortcut, false);
-  assert.ok(plan.shortcutName.includes('Van Gogh'));
-  assert.ok(plan.args.includes('--remote-debugging-port=0'));
-  assert.ok(plan.args.includes('--user-data-dir=C:\\Tools\\VanGoghProfile'));
-  assert.ok(!plan.args.includes('--remote-allow-origins=*'));
-  assert.equal(plan.args.filter((arg) => arg.startsWith('--remote-debugging-port=')).length, 1);
+  assert.equal(mergedPlan.mutatesOfficialShortcut, true);
+  assert.equal(mergedPlan.shortcutName, 'Antigravity.lnk');
+  assert.ok(mergedPlan.args.includes('--remote-debugging-port=0'));
+  assert.ok(mergedPlan.args.includes('--user-data-dir=C:\\Tools\\VanGoghProfile'));
+  assert.ok(!mergedPlan.args.includes('--remote-allow-origins=*'));
+  assert.equal(mergedPlan.args.filter((arg) => arg.startsWith('--remote-debugging-port=')).length, 1);
+
+  const standalonePlan = buildLauncherPlan({
+    platform: 'win32',
+    executablePath: 'C:\\Tools\\Antigravity.exe',
+    userDataDir: 'C:\\Tools\\VanGoghProfile',
+    standalone: true,
+  });
+  assert.equal(standalonePlan.mutatesOfficialShortcut, false);
+  assert.ok(standalonePlan.shortcutName.includes('Van Gogh'));
 });
 
 test('cross-version upgrade preserves a user-modified file that the new release removed', async () => {

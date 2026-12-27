@@ -4,7 +4,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildWindowsFontRegistrationScript, installFontsFromPath } from '../src/cli/fonts.mjs';
+import {
+  buildWindowsFontRegistrationScript,
+  detectMissingOpenSourceFonts,
+  downloadAndInstallOpenSourceFonts,
+  installFontsFromPath,
+} from '../src/cli/fonts.mjs';
 import { EXIT_CODES } from '../src/shared/errors.mjs';
 
 test('installFontsFromPath validates missing paths and dry-run scans cleanly with zero writes', (t) => {
@@ -62,4 +67,65 @@ test('buildWindowsFontRegistrationScript produces valid PowerShell Add-Type synt
       });
     });
   }
+});
+
+test('downloadAndInstallOpenSourceFonts detects missing open-source fonts and installs via mock fetch', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-vg-auto-font-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fakeHome = path.join(root, 'home');
+  const env = { AG_VG_HOME: fakeHome };
+
+  const missingInitial = detectMissingOpenSourceFonts({ platform: 'darwin', env });
+  assert.deepEqual(missingInitial.map((s) => s.id), ['LXGWWenKai', 'SarasaUiSC', 'SarasaMonoSlabSC']);
+
+  const dry = await downloadAndInstallOpenSourceFonts({ platform: 'darwin', env, dryRun: true });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.alreadyInstalled, false);
+  assert.deepEqual(dry.toDownload, ['LXGWWenKai', 'SarasaUiSC', 'SarasaMonoSlabSC']);
+
+  // Pre-seed Sarasa fonts so only LXGWWenKai is missing
+  const fontDir = path.join(fakeHome, 'Library', 'Fonts');
+  fs.mkdirSync(fontDir, { recursive: true });
+  fs.writeFileSync(path.join(fontDir, 'SarasaUiSC-Regular.ttf'), Buffer.from([0, 1, 0, 0]));
+  fs.writeFileSync(path.join(fontDir, 'SarasaMonoSlabSC-Regular.ttf'), Buffer.from([0, 1, 0, 0]));
+
+  const mockFetch = async (url) => {
+    if (url.includes('/repos/lxgw/LxgwWenKai-Screen/releases/latest')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: 'v1.530',
+          assets: [{ name: 'LXGWWenKaiScreen.ttf', browser_download_url: 'https://example.test/LXGWWenKaiScreen.ttf' }],
+        }),
+      };
+    }
+    if (url === 'https://example.test/LXGWWenKaiScreen.ttf') {
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => Uint8Array.from([0, 1, 0, 0]).buffer,
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const live = await downloadAndInstallOpenSourceFonts({
+    platform: 'darwin',
+    env,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(live.alreadyInstalled, false);
+  assert.equal(live.installedCount, 1);
+  assert.deepEqual(live.skipped, ['SarasaUiSC', 'SarasaMonoSlabSC']);
+  assert.equal(fs.existsSync(path.join(fontDir, 'LXGWWenKaiScreen.ttf')), true);
+
+  // Second run skips everything with zero fetch calls
+  const second = await downloadAndInstallOpenSourceFonts({
+    platform: 'darwin',
+    env,
+    fetchImpl: async () => { throw new Error('Should not fetch when already installed'); },
+  });
+  assert.equal(second.alreadyInstalled, true);
+  assert.equal(second.installedCount, 0);
 });
